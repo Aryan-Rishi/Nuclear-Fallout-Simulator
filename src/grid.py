@@ -3,6 +3,13 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 import os
 import time
+try:
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+    CARTOPY_AVAILABLE = True
+except ImportError:
+    CARTOPY_AVAILABLE = False
+    print("Warning: Cartopy not found. Map plotting will be disabled.")
 
 
 class GridMapper:
@@ -479,4 +486,80 @@ class GridMapper:
         plt.tight_layout()
         plt.savefig(filename, dpi=150, bbox_inches='tight')
         print(f"3D time evolution plot saved to {filename}\n")
+        plt.close()
+
+    def plot_trajectories_on_map(self, snapshots, filename="trajectories_map.png"):
+        """
+        Plots particle trajectories over a map of the UK using Cartopy.
+        """
+        if not CARTOPY_AVAILABLE:
+            print("Cartopy not available. Skipping map plot.")
+            return
+
+        if len(snapshots) == 0:
+            print("No snapshots available for map plot.")
+            return
+
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(f"Generating map plot: {filename}")
+
+        plt.figure(figsize=(12, 12))
+        
+        # UK centered projection
+        ax = plt.axes(projection=ccrs.TransverseMercator(central_longitude=-2))
+        
+        # Set extent to cover UK (approx)
+        # lon_min, lon_max, lat_min, lat_max
+        extent = [-10, 3, 49, 61]
+        ax.set_extent(extent, crs=ccrs.PlateCarree())
+
+        # Add map features
+        ax.add_feature(cfeature.COASTLINE.with_scale('10m'), linewidth=1)
+        ax.add_feature(cfeature.BORDERS, linestyle=':')
+        ax.add_feature(cfeature.LAND, facecolor='#f0f0f0')
+        ax.add_feature(cfeature.OCEAN, facecolor='#e0f0ff')
+        
+        # Add gridlines
+        gl = ax.gridlines(draw_labels=True, linestyle='--', alpha=0.5)
+        gl.top_labels = False
+        gl.right_labels = False
+
+        # Plot trajectories
+        # We'll plot a subset of particles to avoid clutter
+        # Extract all positions for each particle across time
+        
+        # Get number of particles from first snapshot
+        num_particles = len(snapshots[0]['lats'])
+        
+        # Sample particles (e.g., 100 random particles)
+        sample_indices = np.linspace(0, num_particles-1, min(100, num_particles), dtype=int)
+        
+        # Collect trajectories
+        trajectories_lats = {idx: [] for idx in sample_indices}
+        trajectories_lons = {idx: [] for idx in sample_indices}
+        
+        for snap in snapshots:
+            lats = snap['lats']
+            lons = snap['lons']
+            
+            for idx in sample_indices:
+                trajectories_lats[idx].append(lats[idx])
+                trajectories_lons[idx].append(lons[idx])
+
+        # Plot lines
+        for idx in sample_indices:
+            lat_path = trajectories_lats[idx]
+            lon_path = trajectories_lons[idx]
+            
+            ax.plot(lon_path, lat_path, transform=ccrs.PlateCarree(), 
+                    color='blue', alpha=0.3, linewidth=1)
+            
+            # Plot end point
+            ax.scatter(lon_path[-1], lat_path[-1], transform=ccrs.PlateCarree(),
+                       color='red', s=10, marker='x', alpha=0.5)
+
+        ax.set_title(f"Particle Trajectories over UK\nGenerated: {timestamp}", fontsize=14)
+        
+        plt.savefig(filename, dpi=150, bbox_inches='tight')
+        print(f"Map saved to {filename}")
         plt.close()

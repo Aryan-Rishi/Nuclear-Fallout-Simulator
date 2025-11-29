@@ -1,5 +1,4 @@
 from src.particles import ParticleManager
-from src.wind import WindModel
 from src.config import DT, MAX_TIME_STEPS
 import numpy as np
 
@@ -9,9 +8,9 @@ class FalloutSimulation:
     Orchestrator for the simulation.
     """
 
-    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000, rain_mmph=0.0):
+    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000, rain_mmph=0.0, wind_model=None):
         self.particles = ParticleManager()
-        self.wind = WindModel()
+        self.wind = wind_model
         self.rain_mmph = rain_mmph
 
         # initialise
@@ -75,6 +74,8 @@ class FalloutSimulation:
                 break
 
             # Update Physics
+            if self.wind:
+                self.wind.update(self.time_elapsed)
             self.particles.update(DT, self.wind, self.rain_mmph)
             self.time_elapsed += DT
 

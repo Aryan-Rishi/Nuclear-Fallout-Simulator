@@ -1,38 +1,32 @@
-# Project: Nuclear Fallout Simulator
+# Task: Add Wind Grid and UK Map Plotting
 
-## Phase 1: Physics & Equations (Core Simulation)
-**Goal**: Model the transport and deposition of radioactive particles.
-*Status: Largely Implemented in Boilerplate*
+## Phase 1: Wind Model Implementation
+- [/] **Design Wind Model Architecture** <!-- id: 0 -->
+    - [x] Explore existing `src/wind.py`.
+    - [ ] Plan `WindGrid` class structure.
+- [ ] **Implement Wind Grid Class** <!-- id: 1 -->
+    - [ ] Create `WindGrid` class in `src/wind.py`.
+    - [ ] Implement `__init__` to accept grid data (lat, lon, alt, time, u, v, w).
+    - [ ] Implement `update(current_time)` to handle time evolution (or interpolation between time steps).
+    - [ ] Implement `get_wind_at(lats, lons, alts)` using `scipy.interpolate.RegularGridInterpolator`.
+- [ ] **Generate Synthetic Wind Data** <!-- id: 2 -->
+    - [ ] Create a helper function to generate realistic mock wind data for the UK region (varying with height and time).
+    - [ ] Ensure dimensions match the simulation scale.
 
-- [x] **Source Term Initialization**
-    - `ParticleManager.initialise_cloud`: Generate N particles in a cylinder ($H_{top} \propto Yield^{0.2}$).
-- [x] **Particle Transport Loop**
-    - `FalloutSimulation.run`: Main time-stepping loop.
-    - `ParticleManager.update`: Apply physics at each step.
-- [x] **Advection (Wind)**
-    - `WindModel.get_wind_at`: Retrieve $(u, v, w)$ vectors (Mock initially).
-- [x] **Diffusion (Turbulence)**
-    - Add random walk component to velocity in `update`.
-- [x] **Gravitational Settling**
-    - Apply constant descent velocity ($V_{settling}$) to $z$.
-- [x] **Deposition Logic**
-    - Check if $z \le 0$, freeze position, mark as deposited.
-- [ ] **Radioactive Decay**
-    - `ParticleManager`: Track activity and apply decay $A(t) = A_0 e^{-\lambda t}$.
-- [ ] **Variable Particle Size (Stokes' Law)**
-    - `ParticleManager`: Assign random diameters and calculate $V_{settling}$ dynamically.
+## Phase 2: Simulation Integration
+- [ ] **Update Simulation Loop** <!-- id: 3 -->
+    - [ ] Modify `FalloutSimulation` in `src/simulation.py` to initialize the `WindGrid`.
+    - [ ] Update `run` loop to call `wind.update(time)` at each step.
 
-## Phase 2: Data & Visualization (Analysis)
-**Goal**: Aggregate data and visualize fallout concentration.
-*Status: To Be Implemented*
+## Phase 3: Visualization
+- [ ] **Implement Map Plotting** <!-- id: 4 -->
+    - [ ] Update `GridMapper` in `src/grid.py`.
+    - [ ] Add `plot_trajectories_on_map` method.
+    - [ ] Implement basic UK map visualization (lat/lon bounds, grid lines, maybe simple coastline approximation if possible or just clear labeling).
+    - [ ] Overlay particle trajectories.
 
-- [ ] **Grid Aggregation**
-    - `GridMapper.aggregate_grid`: Bin deposited particles into a 2D density map.
-- [ ] **Heatmap Visualization**
-    - `GridMapper.plot_heatmap`: Render the 2D grid using `matplotlib`.
-- [ ] **Real Wind Data Integration** (Future)
-    - `WindModel`: Integrate `xarray` for GFS/ECMWF data.
-- [ ] **Rain Event Integration** (Future)
-    - `RainEvent: Add rain event to `ParticleManager.update`.
-- [ ] **Real Elevation Data Integration** (Future)
-    - `GridMapper`: Integrate `xarray` for GFS/ECMWF data.
+## Phase 4: Verification
+- [ ] **Test and Verify** <!-- id: 5 -->
+    - [ ] Run `main.py` with the new wind model.
+    - [ ] Check if particles move according to the wind field.
+    - [ ] Verify the output plots.
