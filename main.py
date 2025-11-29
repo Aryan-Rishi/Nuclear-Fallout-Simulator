@@ -30,7 +30,14 @@ def main():
     print(f"{'='*60}\n")
     
     # 1. Setup
-    sim = FalloutSimulation(YIELD_KT, ORIGIN_LAT, ORIGIN_LON, num_particles=2000)
+    rain_val = RAIN_INTENSITY_MMPH if IS_RAINING else 0.0
+    sim = FalloutSimulation(
+        YIELD_KT, 
+        ORIGIN_LAT, 
+        ORIGIN_LON, 
+        num_particles=2000,
+        rain_mmph=rain_val
+    )
     
     # 2. Run (save snapshots every 1 step to capture all intermediate states)
     sim.run(snapshot_interval=1)

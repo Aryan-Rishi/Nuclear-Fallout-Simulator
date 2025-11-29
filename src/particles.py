@@ -2,9 +2,15 @@ import numpy as np
 from src.config import (
     R_EARTH,
     GRAVITY,
+<<<<<<< HEAD
     AIR_DENSITY,
     DYNAMIC_VISCOSITY,
     PARTICLE_DENSITY,
+=======
+    DRAG_COEFFICIENT,
+    SCAVENGING_COEFFICIENT_A,
+    SCAVENGING_EXPONENT_B,
+>>>>>>> rainfall
 )
 
 
@@ -79,29 +85,53 @@ class ParticleManager:
 
         self.active = np.ones(num_particles, dtype=bool)
 
-    def update(self, dt, wind_model):
+    def update(self, dt, wind_model, rain_mmph=0.0):
         """
-        Physics Update:
-        - Horizontal: Blast momentum decays + Wind Advection
-        - Vertical: Stokes' Law Settling + Vertical Wind (Kinematic)
+        Main physics step using proper kinematics:
+        1. Apply forces to update particle velocities
+        2. Add wind advection
+        3. Apply Wet Deposition (if raining)
+        4. Update positions
+        5. Check ground collision
         """
         if not np.any(self.active):
             return
 
         active_indices = np.where(self.active)[0]
 
-        # === 1. Calculate Stokes' Settling Velocity ===
-        # v_s = (2/9) * (rho_p - rho_air) * g * R^2 / mu
-        # R = diameter / 2
-        radii = self.diameters[active_indices] / 2.0
-        
-        v_settling = (
-            (2.0 / 9.0)
-            * (PARTICLE_DENSITY - AIR_DENSITY)
-            * GRAVITY
-            * (radii**2)
-            / DYNAMIC_VISCOSITY
-        )
+        # === STEP 0: Wet Deposition (Scavenging) ===
+        if rain_mmph > 0:
+            # Calculate scavenging coefficient Lambda = A * I^B
+            scavenging_coeff = SCAVENGING_COEFFICIENT_A * (
+                rain_mmph**SCAVENGING_EXPONENT_B
+            )
+            # Probability of being scavenged in time dt: P = 1 - exp(-Lambda * dt)
+            prob_scavenge = 1.0 - np.exp(-scavenging_coeff * dt)
+
+            # Random roll for each active particle
+            random_rolls = np.random.uniform(0, 1, len(active_indices))
+            scavenged_local_mask = random_rolls < prob_scavenge
+
+            if np.any(scavenged_local_mask):
+                # Indices within active_indices that get scavenged
+                scavenged_global_indices = active_indices[scavenged_local_mask]
+
+                # Mark as deposited immediately
+                self.active[scavenged_global_indices] = False
+                self.alts[scavenged_global_indices] = 0.0
+                self.vx[scavenged_global_indices] = 0.0
+                self.vy[scavenged_global_indices] = 0.0
+                self.vz[scavenged_global_indices] = 0.0
+
+                # Remove scavenged particles from active_indices for subsequent physics steps
+                # to avoid moving them after they've been deposited in this step
+                active_indices = active_indices[~scavenged_local_mask]
+
+                # If no particles left active after scavenging, return early
+                if len(active_indices) == 0:
+                    return
+
+        # === STEP 1: Apply Forces to Particle Velocities (Kinematics) ===
 
         # === 2. Get Wind ===
         u_wind, v_wind, w_wind = wind_model.get_wind_at(
@@ -120,6 +150,14 @@ class ParticleManager:
         turb_strength = 0.5
         u_turb = np.random.normal(0, turb_strength, len(active_indices))
         v_turb = np.random.normal(0, turb_strength, len(active_indices))
+        # === STEP 3: Turbulent Diffusion (Random Walk) ===
+        # Add stochastic component to simulate atmospheric turbulence
+        diffusion_strength = 2.0  # m/s standard deviation
+        turbulence_u = np.random.normal(0, diffusion_strength, len(active_indices))
+        turbulence_v = np.random.normal(0, diffusion_strength, len(active_indices))
+        turbulence_w = np.random.normal(
+            0, diffusion_strength * 0.5, len(active_indices)
+        )
 
         # Total Horizontal Velocity
         u_total = self.vx[active_indices] + u_wind + u_turb
