@@ -1,0 +1,42 @@
+from src.particles import ParticleManager
+from src.wind import WindModel
+from src.config import DT, MAX_TIME_STEPS
+import numpy as np
+
+
+class FalloutSimulation:
+    """
+    Orchestrator for the simulation.
+    """
+
+    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000):
+        self.particles = ParticleManager()
+        self.wind = WindModel()
+
+        # initialise
+        self.particles.initialise_cloud(yield_kt, origin_lat, origin_lon, num_particles)
+        self.time_elapsed = 0.0
+
+    def run(self):
+        """
+        Runs the main time loop.
+        """
+        print("Starting Simulation...")
+
+        for step in range(MAX_TIME_STEPS):
+            # Check if all particles are deposited
+            if not np.any(self.particles.active):
+                print(f"All particles deposited at t={self.time_elapsed:.1f}s")
+                break
+
+            # Update Physics
+            self.particles.update(DT, self.wind)
+            self.time_elapsed += DT
+
+            if step % 10 == 0:
+                active_count = np.sum(self.particles.active)
+                print(
+                    f"Step {step}: t={self.time_elapsed:.1f}s, Airborne={active_count}"
+                )
+
+        print("Simulation Complete.")
