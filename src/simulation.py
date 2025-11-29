@@ -20,10 +20,16 @@ class FalloutSimulation:
         # Track simulation history
         self.time_history = []
         self.airborne_history = []
+        
+        # Store particle snapshots for 3D time-lapse visualization
+        self.particle_snapshots = []
 
-    def run(self):
+    def run(self, snapshot_interval=5):
         """
         Runs the main time loop.
+        
+        Args:
+            snapshot_interval: Save particle positions every N steps for 3D visualization
         """
         print("Starting Simulation...")
 
@@ -33,9 +39,34 @@ class FalloutSimulation:
             self.time_history.append(self.time_elapsed)
             self.airborne_history.append(active_count)
             
+            # Save snapshot for 3D time-lapse
+            if step % snapshot_interval == 0:
+                snapshot = {
+                    'step': step,
+                    'time': self.time_elapsed,
+                    'lats': self.particles.lats.copy(),
+                    'lons': self.particles.lons.copy(),
+                    'alts': self.particles.alts.copy(),
+                    'active': self.particles.active.copy(),
+                    'airborne_count': active_count
+                }
+                self.particle_snapshots.append(snapshot)
+            
             # Check if all particles are deposited
             if not np.any(self.particles.active):
                 print(f"All particles deposited at t={self.time_elapsed:.1f}s")
+                # Save final state as last snapshot
+                if len(self.particle_snapshots) == 0 or self.particle_snapshots[-1]['step'] != step:
+                    snapshot = {
+                        'step': step,
+                        'time': self.time_elapsed,
+                        'lats': self.particles.lats.copy(),
+                        'lons': self.particles.lons.copy(),
+                        'alts': self.particles.alts.copy(),
+                        'active': self.particles.active.copy(),
+                        'airborne_count': 0
+                    }
+                    self.particle_snapshots.append(snapshot)
                 break
 
             # Update Physics
