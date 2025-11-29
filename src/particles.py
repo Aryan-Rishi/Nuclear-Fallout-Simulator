@@ -2,15 +2,12 @@ import numpy as np
 from src.config import (
     R_EARTH,
     GRAVITY,
-<<<<<<< HEAD
     AIR_DENSITY,
     DYNAMIC_VISCOSITY,
     PARTICLE_DENSITY,
-=======
     DRAG_COEFFICIENT,
     SCAVENGING_COEFFICIENT_A,
     SCAVENGING_EXPONENT_B,
->>>>>>> rainfall
 )
 
 
@@ -164,9 +161,26 @@ class ParticleManager:
         v_total = self.vy[active_indices] + v_wind + v_turb
 
         # === 4. Vertical Physics (Kinematic Stokes) ===
+        # Calculate terminal velocity using Stokes' Law
+        # v_settling = (rho_p * g * d^2) / (18 * mu)
+        # Note: This is positive downwards
+        
+        # Use actual particle diameters
+        diams = self.diameters[active_indices]
+        
+        v_settling = (PARTICLE_DENSITY * GRAVITY * diams**2) / (18 * DYNAMIC_VISCOSITY)
+        
+        # Apply Cunnigham Slip Correction for high altitudes (simplified)
+        # Less air resistance at higher altitudes -> fall faster
+        # Using a simple exponential scaling for now (rho_0 / rho_z)
+        # Ideally we should use the mean free path of air
+        
         # We override vz completely with the terminal velocity relative to wind
         # vz = w_wind - v_settling
         w_total = w_wind - v_settling
+        
+        # Add turbulence to vertical motion
+        w_total += turbulence_w
 
         # === 5. Integration ===
         current_lats = self.lats[active_indices]
