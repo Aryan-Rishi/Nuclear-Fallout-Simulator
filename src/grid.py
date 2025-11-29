@@ -11,9 +11,9 @@ class GridMapper:
     def __init__(self):
         pass
 
-    def plot_deposition(self, particle_manager):
+    def plot_fallout_map(self, particle_manager, filename="fallout_map.png"):
         """
-        Plots a scatter map of deposited particles.
+        Plots a scatter map of deposited particles over a World/Europe map.
         """
         lats = particle_manager.lats
         lons = particle_manager.lons
@@ -26,30 +26,224 @@ class GridMapper:
             print("No deposition to plot yet.")
             return
 
-        plt.figure(figsize=(10, 8))
+        plt.figure(figsize=(12, 10))
+        
+        # --- 1. Draw Map Background (World/Europe) ---
+        # We need a map that covers the entire plume trajectory (likely reaching Scandinavia).
+        # Using a lightweight World GeoJSON.
+        geojson_url = "https://raw.githubusercontent.com/python-visualization/folium/master/examples/data/world-countries.json"
+        
+        try:
+            print("Fetching World map...")
+            import requests
+            import json
+            
+            response = requests.get(geojson_url, timeout=10)
+            if response.status_code == 200:
+                geo_data = response.json()
+                
+                # Plot polygons
+                for feature in geo_data['features']:
+                    coords = feature['geometry']['coordinates']
+                    geom_type = feature['geometry']['type']
+                    
+                    # Simple color scheme: Grey land, white ocean
+                    if geom_type == 'Polygon':
+                        for poly in coords:
+                            poly_np = np.array(poly)
+                            plt.fill(poly_np[:, 0], poly_np[:, 1], color='#E0E0E0', edgecolor='k', linewidth=0.5, zorder=0)
+                    elif geom_type == 'MultiPolygon':
+                        for multipoly in coords:
+                            for poly in multipoly:
+                                poly_np = np.array(poly)
+                                plt.fill(poly_np[:, 0], poly_np[:, 1], color='#E0E0E0', edgecolor='k', linewidth=0.5, zorder=0)
+                print("Map background loaded.")
+            else:
+                print("Failed to download map background.")
+        except Exception as e:
+            print(f"Could not load map background: {e}")
+
+        # --- 2. Plot Particles ---
         plt.scatter(
             lons[deposited_mask],
             lats[deposited_mask],
             c="red",
-            s=1,
-            alpha=0.5,
+            s=2,
+            alpha=0.6,
             label="Fallout",
+            zorder=5
         )
 
         # Plot active particles lightly
         plt.scatter(
-            lons[active], lats[active], c="blue", s=1, alpha=0.1, label="Airborne"
+            lons[active], lats[active], c="blue", s=1, alpha=0.2, label="Airborne", zorder=4
         )
 
         plt.title("Nuclear Fallout Deposition Map")
         plt.xlabel("Longitude")
         plt.ylabel("Latitude")
         plt.legend()
-        plt.grid(True)
+        plt.grid(True, alpha=0.3)
+        
+        # Set bounds to focus on the cloud + origin
+        all_lats = np.concatenate([lats, [51.5]]) # Include London
+        all_lons = np.concatenate([lons, [-0.12]])
+        
+        # Use nanmin/nanmax to ignore NaNs
+        min_lat = np.nanmin(all_lats) - 2.0
+        max_lat = np.nanmax(all_lats) + 2.0
+        min_lon = np.nanmin(all_lons) - 2.0
+        max_lon = np.nanmax(all_lons) + 2.0
+        
+        # Ensure finite bounds
+        if not np.isfinite([min_lat, max_lat, min_lon, max_lon]).all():
+             print("[WARNING] Computed bounds are not finite. Using default Europe bounds.")
+             min_lat, max_lat = 35.0, 70.0
+             min_lon, max_lon = -10.0, 40.0
+        
+        print(f"DEBUG: Bounds -> Lat: {min_lat:.2f}-{max_lat:.2f}, Lon: {min_lon:.2f}-{max_lon:.2f}")
 
-        # Save to file instead of showing (better for headless environments)
-        plt.savefig("fallout_map.png")
-        print("Map saved to fallout_map.png")
+        plt.xlim(min_lon, max_lon)
+        plt.ylim(min_lat, max_lat)
+        
+        # Enforce correct aspect ratio (1 / cos(lat))
+        # Handle NaNs/Infs in lats
+        valid_lats = all_lats[np.isfinite(all_lats)]
+        
+        if len(valid_lats) > 0:
+            mean_lat = np.mean(valid_lats)
+            # Clamp mean_lat to avoid cos(90)=0
+            mean_lat = np.clip(mean_lat, -85, 85)
+            
+            try:
+                aspect_ratio = 1.0 / np.cos(np.radians(mean_lat))
+                if not np.isfinite(aspect_ratio) or aspect_ratio <= 0:
+                    print(f"[WARNING] Calculated aspect ratio {aspect_ratio} is invalid. Using 1.0.")
+                    aspect_ratio = 1.0
+                
+                print(f"DEBUG: Setting aspect ratio to {aspect_ratio:.4f} (Mean Lat: {mean_lat:.2f})")
+                plt.gca().set_aspect(aspect_ratio, adjustable='box')
+            except Exception as e:
+                print(f"[WARNING] Failed to set aspect ratio: {e}")
+        else:
+            print("[WARNING] All latitudes are NaN/Inf, cannot set aspect ratio.")
+
+    def aggregate_grid(self, particle_manager, resolution_deg=0.1):
+        """
+        Aggregates deposited particles into a 2D grid of activity concentration.
+        resolution_deg: Grid cell size in degrees (approx 11km at equator).
+        Returns: grid_activity, extent (min_lon, max_lon, min_lat, max_lat)
+        """
+        lats = particle_manager.lats
+        lons = particle_manager.lons
+        active = particle_manager.active
+        activity = particle_manager.activity
+        
+        # Filter for deposited particles
+        deposited_mask = ~active
+        if np.sum(deposited_mask) == 0:
+            print("No deposition to aggregate.")
+            return None, None
+            
+        dep_lats = lats[deposited_mask]
+        dep_lons = lons[deposited_mask]
+        dep_activity = activity[deposited_mask]
+        
+        # Determine bounds
+        min_lat, max_lat = np.nanmin(dep_lats), np.nanmax(dep_lats)
+        min_lon, max_lon = np.nanmin(dep_lons), np.nanmax(dep_lons)
+        
+        # Add buffer
+        buffer = 1.0
+        min_lat -= buffer
+        max_lat += buffer
+        min_lon -= buffer
+        max_lon += buffer
+        
+        # Create bins
+        lat_bins = np.arange(min_lat, max_lat + resolution_deg, resolution_deg)
+        lon_bins = np.arange(min_lon, max_lon + resolution_deg, resolution_deg)
+        
+        # 2D Histogram (weighted by activity)
+        grid_activity, _, _ = np.histogram2d(
+            dep_lats, dep_lons, bins=[lat_bins, lon_bins], weights=dep_activity
+        )
+        
+        # Normalize by cell area (approximate)
+        # Area ~ (R * dlat) * (R * cos(lat) * dlon)
+        # For simplicity, we'll just return raw activity per cell for now, 
+        # or we could do a simple lat correction.
+        # Let's stick to Activity per Cell (Arbitrary Units) for visualization.
+        
+        extent = [min_lon, max_lon, min_lat, max_lat]
+        return grid_activity, extent
+
+    def plot_heatmap(self, grid_activity, extent, filename="fallout_heatmap.png"):
+        """
+        Plots the aggregated activity grid as a heatmap.
+        """
+        if grid_activity is None:
+            return
+
+        plt.figure(figsize=(12, 10))
+        
+        # --- 1. Draw Map Background ---
+        # (Reuse the World Map logic)
+        geojson_url = "https://raw.githubusercontent.com/python-visualization/folium/master/examples/data/world-countries.json"
+        try:
+            import requests
+            import json
+            response = requests.get(geojson_url, timeout=10)
+            if response.status_code == 200:
+                geo_data = response.json()
+                for feature in geo_data['features']:
+                    coords = feature['geometry']['coordinates']
+                    geom_type = feature['geometry']['type']
+                    if geom_type == 'Polygon':
+                        for poly in coords:
+                            poly_np = np.array(poly)
+                            plt.fill(poly_np[:, 0], poly_np[:, 1], color='#E0E0E0', edgecolor='k', linewidth=0.5, zorder=0)
+                    elif geom_type == 'MultiPolygon':
+                        for multipoly in coords:
+                            for poly in multipoly:
+                                poly_np = np.array(poly)
+                                plt.fill(poly_np[:, 0], poly_np[:, 1], color='#E0E0E0', edgecolor='k', linewidth=0.5, zorder=0)
+        except Exception as e:
+            print(f"Could not load map background: {e}")
+
+        # --- 2. Plot Heatmap ---
+        # grid_activity is (n_lats, n_lons). imshow expects origin='lower' for standard cartesian
+        # We need to mask zero values to make them transparent
+        grid_masked = np.ma.masked_where(grid_activity <= 0, grid_activity)
+        
+        # Use log scale for better visibility of hotspots
+        from matplotlib.colors import LogNorm
+        
+        plt.imshow(
+            grid_masked,
+            extent=extent,
+            origin='lower',
+            cmap='hot_r', # Reverse hot (white/yellow = high, red = low)
+            alpha=0.7,
+            zorder=5,
+            norm=LogNorm(vmin=np.min(grid_masked[grid_masked > 0]), vmax=np.max(grid_masked))
+        )
+        
+        plt.colorbar(label="Activity Concentration (Log Scale)")
+        plt.title("Nuclear Fallout Deposition Heatmap")
+        plt.xlabel("Longitude")
+        plt.ylabel("Latitude")
+        
+        # Set limits
+        plt.xlim(extent[0], extent[1])
+        plt.ylim(extent[2], extent[3])
+        
+        # Aspect ratio
+        mean_lat = (extent[2] + extent[3]) / 2.0
+        plt.gca().set_aspect(1.0 / np.cos(np.radians(mean_lat)))
+        
+        plt.savefig(filename, dpi=150)
+        print(f"Heatmap saved to {filename}")
 
     def plot_airborne_over_time(self, time_history, airborne_history):
         """
@@ -73,47 +267,45 @@ class GridMapper:
         print("Airborne time plot saved to airborne_over_time.png")
         plt.close()
 
-    def plot_particle_positions(self, particle_manager, origin_lat, origin_lon):
+    def plot_particle_positions(self, particle_manager, origin_lat, origin_lon, filename="particle_positions.png"):
         """
-        Plots the spatial distribution of all particles (airborne and deposited).
-        
-        Args:
-            particle_manager: ParticleManager instance
-            origin_lat: Original explosion latitude
-            origin_lon: Original explosion longitude
+        Plots the final positions of all particles (2D).
         """
         lats = particle_manager.lats
         lons = particle_manager.lons
-        active = particle_manager.active
         
-        plt.figure(figsize=(12, 10))
+        # Filter invalid points
+        valid_mask = np.isfinite(lats) & np.isfinite(lons)
+        lats = lats[valid_mask]
+        lons = lons[valid_mask]
         
-        # Plot deposited particles
-        deposited_mask = ~active
-        if np.sum(deposited_mask) > 0:
-            plt.scatter(
-                lons[deposited_mask],
-                lats[deposited_mask],
-                c="red",
-                s=5,
-                alpha=0.6,
-                label=f"Deposited ({np.sum(deposited_mask)})",
-                edgecolors='darkred',
-                linewidths=0.5
-            )
+        if len(lats) == 0:
+            print("No valid particles to plot.")
+            return
+
+        plt.figure(figsize=(10, 8))
+        plt.scatter(lons, lats, c="blue", s=1, alpha=0.5)
+        plt.plot(origin_lon, origin_lat, 'r*', markersize=10, label="Origin")
         
-        # Plot airborne particles
-        if np.sum(active) > 0:
-            plt.scatter(
-                lons[active],
-                lats[active],
-                c="blue",
-                s=5,
-                alpha=0.6,
-                label=f"Airborne ({np.sum(active)})",
-                edgecolors='darkblue',
-                linewidths=0.5
-            )
+        plt.title(f"Particle Positions (n={len(lats)})")
+        plt.xlabel("Longitude")
+        plt.ylabel("Latitude")
+        plt.legend()
+        plt.grid(True)
+        
+        # Ensure aspect ratio is safe
+        try:
+            mean_lat = np.mean(lats)
+            mean_lat = np.clip(mean_lat, -85, 85)
+            aspect = 1.0 / np.cos(np.radians(mean_lat))
+            if np.isfinite(aspect) and aspect > 0:
+                plt.gca().set_aspect(aspect, adjustable='box')
+        except:
+            pass
+            
+        plt.tight_layout()
+        plt.savefig(filename)
+        print(f"Particle positions plot saved to {filename}")
         
         # Mark explosion origin
         plt.scatter(

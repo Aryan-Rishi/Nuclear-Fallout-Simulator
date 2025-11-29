@@ -6,12 +6,14 @@ def main():
     YIELD_KT = 50 * 10 ** 3
     ORIGIN_LAT = 51.5074  # London
     ORIGIN_LON = -0.1278
+    RAIN_ENABLED = False  # Set to True to enable wet deposition
     
     print(f"\n{'='*60}")
     print(f"NUCLEAR FALLOUT SIMULATION")
     print(f"{'='*60}")
     print(f"Yield: {YIELD_KT:,} kt ({YIELD_KT/1000:.1f} Mt)")
     print(f"Origin: ({ORIGIN_LAT}, {ORIGIN_LON})")
+    print(f"Rain: {'ENABLED' if RAIN_ENABLED else 'DISABLED'}")
     
     # Calculate expected cloud dimensions
     h_top = 20000 * (YIELD_KT**0.2)
@@ -30,22 +32,30 @@ def main():
     print(f"{'='*60}\n")
     
     # 1. Setup
-    sim = FalloutSimulation(YIELD_KT, ORIGIN_LAT, ORIGIN_LON, num_particles=2000)
+    sim = FalloutSimulation(YIELD_KT, ORIGIN_LAT, ORIGIN_LON, num_particles=10000, rain_enabled=RAIN_ENABLED) # default 2000 particles
     
     # 2. Run (save snapshots every 1 step to capture all intermediate states)
     sim.run(snapshot_interval=1)
     
-    # 3. Visualize
+    # 4. Visualization
+    print("Generating visualizations...")
     mapper = GridMapper()
     
-    # Plot 1: Airborne particles over time
+    # Scatter Map
+    mapper.plot_fallout_map(sim.particles, filename="fallout_map.png")
+    
+    # Heatmap (Grid Aggregation)
+    grid_activity, extent = mapper.aggregate_grid(sim.particles, resolution_deg=0.1)
+    if grid_activity is not None:
+        mapper.plot_heatmap(grid_activity, extent, filename="fallout_heatmap.png")
+    
+    # Time Evolution
     mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history)
     
-    # Plot 2: Spatial distribution of all particles (2D)
-    mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON)
+    # 3D Plot
+    mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename="particle_positions_3d_final.png")
     
-    # Plot 3: 3D time evolution showing particles falling over time
-    mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON)
+    print("Simulation Complete.")
 
 if __name__ == "__main__":
     main()

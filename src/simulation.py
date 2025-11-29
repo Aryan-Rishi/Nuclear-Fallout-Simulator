@@ -9,12 +9,18 @@ class FalloutSimulation:
     Orchestrator for the simulation.
     """
 
-    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000):
-        self.particles = ParticleManager()
+    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000, rain_enabled=False):
+        self.yield_kt = yield_kt
+        self.origin_lat = origin_lat
+        self.origin_lon = origin_lon
+        self.rain_enabled = rain_enabled
+        
+        # Initialize particles
+        self.particles = ParticleManager(num_particles, origin_lat, origin_lon, yield_kt)
+        self.particles.initialise_cloud(yield_kt, origin_lat, origin_lon)
+        
+        # Initialize wind model
         self.wind = WindModel()
-
-        # initialise
-        self.particles.initialise_cloud(yield_kt, origin_lat, origin_lon, num_particles)
         self.time_elapsed = 0.0
         
         # Track simulation history
@@ -69,8 +75,8 @@ class FalloutSimulation:
                     self.particle_snapshots.append(snapshot)
                 break
 
-            # Update Physics
-            self.particles.update(DT, self.wind)
+            # Update particles
+            self.particles.update(DT, self.wind, self.time_elapsed)
             self.time_elapsed += DT
 
             if step % 10 == 0:
