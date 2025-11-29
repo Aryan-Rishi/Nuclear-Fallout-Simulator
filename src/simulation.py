@@ -75,7 +75,7 @@ class FalloutSimulation:
                 break
 
             # Update Physics
-            self.particles.update(DT, self.wind, self.rain_mmph)
+            self.particles.update(DT, self.wind, self.rain_mmph, self.time_elapsed)
             self.time_elapsed += DT
 
             if step % 10 == 0:

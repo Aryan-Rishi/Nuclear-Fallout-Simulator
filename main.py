@@ -10,7 +10,7 @@ def main():
     ORIGIN_LON = -0.1278
     
     # Weather Settings
-    IS_RAINING = True  # Set to True to enable rain
+    IS_RAINING = False  # Set to True to enable rain
     RAIN_INTENSITY_MMPH = 5.0  # Heavy rain (mm/hr)
 
     print(f"\n{'='*60}")
@@ -68,7 +68,6 @@ def main():
     f_airborne = os.path.join(output_dir, f"{prefix}_{timestamp}_01_airborne_over_time.png")
     f_positions = os.path.join(output_dir, f"{prefix}_{timestamp}_02_particle_positions.png")
     f_3d_time = os.path.join(output_dir, f"{prefix}_{timestamp}_03_3d_evolution.png")
-    f_deposition = os.path.join(output_dir, f"{prefix}_{timestamp}_04_fallout_map.png")
     
     # Plot 1: Airborne particles over time
     mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history, filename=f_airborne)
@@ -79,8 +78,8 @@ def main():
     # Plot 3: 3D time evolution showing particles falling over time
     mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, filename=f_3d_time)
     
-    # Plot 4: Deposition Map
-    mapper.plot_deposition(sim.particles, filename=f_deposition)
+    # Plot 4: Deposition Map (DISABLED - map background fetching causes issues)
+    # mapper.plot_deposition(sim.particles, filename=f_deposition)
 
 if __name__ == "__main__":
     main()

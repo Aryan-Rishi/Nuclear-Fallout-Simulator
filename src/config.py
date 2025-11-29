@@ -20,6 +20,6 @@ SCAVENGING_COEFFICIENT_A = 1e-4  # Typical value for aerosol scavenging
 SCAVENGING_EXPONENT_B = 0.8
 
 # Simulation Constants
-DT = 60.0  # Time step in seconds
-MAX_TIME_STEPS = 5000  # Increased to 5000 to ensure complete deposition
-# NOTE: Set to 1000 for complete deposition simulation
+DT = 60.0  # Time step in seconds (1 minute)
+MAX_TIME_STEPS = 1440  # 24 hours (realistic fallout timeframe for local deposition)
+# Most fallout deposits within 6-24 hours for surface/near-surface bursts
