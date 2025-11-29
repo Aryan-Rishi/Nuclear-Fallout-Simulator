@@ -1,5 +1,11 @@
 import numpy as np
-from src.config import R_EARTH, GRAVITY, DRAG_COEFFICIENT
+from src.config import (
+    R_EARTH,
+    GRAVITY,
+    AIR_DENSITY,
+    DYNAMIC_VISCOSITY,
+    PARTICLE_DENSITY,
+)
 
 
 class ParticleManager:
@@ -10,126 +16,122 @@ class ParticleManager:
     def __init__(self):
         self.num_particles = 0
 
-        # State arrays (using float32 for memory efficiency if N is large)
+        # State arrays
         self.lats = np.array([])
         self.lons = np.array([])
         self.alts = np.array([])
 
-        # Velocity arrays (m/s in local coordinate system)
-        self.vx = np.array([])  # East-West velocity
-        self.vy = np.array([])  # North-South velocity
-        self.vz = np.array([])  # Vertical velocity
+        # Velocity arrays (m/s)
+        self.vx = np.array([])
+        self.vy = np.array([])
+        self.vz = np.array([])
 
-        # Status: True = Airborne, False = Deposited
+        # Properties
+        self.diameters = np.array([])  # Particle diameters in meters
+
+        # Status
         self.active = np.array([], dtype=bool)
 
     def initialise_cloud(self, yield_kt, origin_lat, origin_lon, num_particles=1000):
         """
         initialises the mushroom cloud based on yield.
-        Approximation: Stabilised cloud is a cylinder.
         """
         self.num_particles = num_particles
 
         # 1. Cloud Dimensions
-        # Top Height: H = 20000 * Y^0.2
         h_top = 20000 * (yield_kt**0.2)
-        h_bottom = h_top * 0.6  # Arbitrary base of the cloud cap
-        r_max = 1000 * (yield_kt**0.3)  # Approx radius in meters
+        h_bottom = h_top * 0.6
+        r_max = 1000 * (yield_kt**0.3)
 
         print(f"initialising Cloud: H_top={h_top:.1f}m, Radius={r_max:.1f}m")
 
-        # 2. Random Distribution in Cylinder
-        # Altitude: Uniform between bottom and top
+        # 2. Random Distribution
         self.alts = np.random.uniform(h_bottom, h_top, num_particles)
-
-        # Radius: Sqrt(random) for uniform area distribution
         r = r_max * np.sqrt(np.random.uniform(0, 1, num_particles))
         theta = np.random.uniform(0, 2 * np.pi, num_particles)
 
-        # 3. Convert local dx, dy to Lat/Lon
-        # 1 degree lat approx 111km
+        # 3. Lat/Lon Conversion
         dx = r * np.cos(theta)
         dy = r * np.sin(theta)
-
         dlat = dy / 111000.0
         dlon = dx / (111000.0 * np.cos(np.radians(origin_lat)))
 
         self.lats = np.full(num_particles, origin_lat) + dlat
         self.lons = np.full(num_particles, origin_lon) + dlon
 
-        # 4. Initial Velocities (Radial Expansion from Explosion)
-        # Particles initially move outward and upward from the blast
-        speed_radial = 50.0 * (yield_kt**0.15)  # Radial expansion speed (m/s)
-        speed_vertical = 30.0 * (yield_kt**0.12)  # Upward velocity component (m/s)
+        # 4. Particle Sizes (Log-Normal Distribution)
+        # Mean diameter ~100 microns (1e-4 m), Sigma ~0.6
+        mean_log = np.log(1e-4)
+        sigma_log = 0.6
+        self.diameters = np.random.lognormal(mean_log, sigma_log, num_particles)
+        
+        # Clip to reasonable range (1 micron to 2mm)
+        self.diameters = np.clip(self.diameters, 1e-6, 2e-3)
 
-        # Radial velocities (outward from center)
+        # 5. Initial Velocities (Radial Blast)
+        speed_radial = 50.0 * (yield_kt**0.15)
         self.vx = speed_radial * np.cos(theta)
         self.vy = speed_radial * np.sin(theta)
-
-        # Vertical velocities with some randomness for turbulence
-        self.vz = np.random.uniform(
-            speed_vertical * 0.5, speed_vertical * 1.5, num_particles
-        )
+        
+        # Vertical velocity is handled by Stokes' Law in update(), 
+        # but we can give an initial upward boost for the blast effect
+        self.vz = np.zeros(num_particles) 
 
         self.active = np.ones(num_particles, dtype=bool)
 
     def update(self, dt, wind_model):
         """
-        Main physics step using proper kinematics:
-        1. Apply forces to update particle velocities
-        2. Add wind advection
-        3. Update positions
-        4. Check ground collision
+        Physics Update:
+        - Horizontal: Blast momentum decays + Wind Advection
+        - Vertical: Stokes' Law Settling + Vertical Wind (Kinematic)
         """
         if not np.any(self.active):
             return
 
-        # Filter only active particles for calculation
         active_indices = np.where(self.active)[0]
 
-        # === STEP 1: Apply Forces to Particle Velocities (Kinematics) ===
+        # === 1. Calculate Stokes' Settling Velocity ===
+        # v_s = (2/9) * (rho_p - rho_air) * g * R^2 / mu
+        # R = diameter / 2
+        radii = self.diameters[active_indices] / 2.0
+        
+        v_settling = (
+            (2.0 / 9.0)
+            * (PARTICLE_DENSITY - AIR_DENSITY)
+            * GRAVITY
+            * (radii**2)
+            / DYNAMIC_VISCOSITY
+        )
 
-        # 1a. Gravitational Acceleration
-        # F = ma -> a = g (downward)
-        # v_z(t+dt) = v_z(t) - g*dt
-        self.vz[active_indices] -= GRAVITY * dt
-
-        # 1b. Atmospheric Drag (proportional to velocity)
-        # F_drag = -k * v -> a_drag = -k * v
-        # This naturally slows down particles in all directions
-        drag_factor = np.exp(-DRAG_COEFFICIENT * dt)  # Exponential decay
-        self.vx[active_indices] *= drag_factor
-        self.vy[active_indices] *= drag_factor
-        self.vz[active_indices] *= drag_factor
-
-        # === STEP 2: Get Wind Advection ===
+        # === 2. Get Wind ===
         u_wind, v_wind, w_wind = wind_model.get_wind_at(
             self.lats[active_indices],
             self.lons[active_indices],
             self.alts[active_indices],
         )
 
-        # === STEP 3: Turbulent Diffusion (Random Walk) ===
-        # Add stochastic component to simulate atmospheric turbulence
-        diffusion_strength = 2.0  # m/s standard deviation
-        turbulence_u = np.random.normal(0, diffusion_strength, len(active_indices))
-        turbulence_v = np.random.normal(0, diffusion_strength, len(active_indices))
-        turbulence_w = np.random.normal(0, diffusion_strength * 0.5, len(active_indices))
+        # === 3. Horizontal Physics (Momentum Decay + Advection) ===
+        # Decay the initial blast momentum
+        drag_decay = np.exp(-0.01 * dt) # Slower decay for horizontal
+        self.vx[active_indices] *= drag_decay
+        self.vy[active_indices] *= drag_decay
+        
+        # Add Turbulence
+        turb_strength = 0.5
+        u_turb = np.random.normal(0, turb_strength, len(active_indices))
+        v_turb = np.random.normal(0, turb_strength, len(active_indices))
 
-        # === STEP 4: Calculate Total Velocity ===
-        # Total velocity = particle velocity + wind advection + turbulence
-        u_total = self.vx[active_indices] + u_wind + turbulence_u
-        v_total = self.vy[active_indices] + v_wind + turbulence_v
-        w_total = self.vz[active_indices] + w_wind + turbulence_w
+        # Total Horizontal Velocity
+        u_total = self.vx[active_indices] + u_wind + u_turb
+        v_total = self.vy[active_indices] + v_wind + v_turb
 
-        # === STEP 5: Update Positions (Kinematic Integration) ===
-        # position(t+dt) = position(t) + velocity * dt
+        # === 4. Vertical Physics (Kinematic Stokes) ===
+        # We override vz completely with the terminal velocity relative to wind
+        # vz = w_wind - v_settling
+        w_total = w_wind - v_settling
 
+        # === 5. Integration ===
         current_lats = self.lats[active_indices]
-
-        # Convert velocity (m/s) to position change (degrees)
-        # 1 degree latitude ≈ 111 km
-        # 1 degree longitude ≈ 111 km * cos(latitude)
         dlat = (v_total * dt) / 111000.0
         dlon = (u_total * dt) / (111000.0 * np.cos(np.radians(current_lats)))
         dalt = w_total * dt
@@ -138,19 +140,11 @@ class ParticleManager:
         self.lons[active_indices] += dlon
         self.alts[active_indices] += dalt
 
-        # === STEP 6: Check Ground Collision and Deposition ===
+        # === 6. Deposition ===
         ground_hits = self.alts[active_indices] <= 0
         if np.any(ground_hits):
-            # Indices within the active subset that hit ground
-            hit_indices_local = np.where(ground_hits)[0]
-            # Map back to global indices
-            hit_indices_global = active_indices[hit_indices_local]
-
-            # Mark as deposited
-            self.active[hit_indices_global] = False
-            self.alts[hit_indices_global] = 0.0  # Clamp to ground
-
-            # Stop particle motion (they're now on the ground)
-            self.vx[hit_indices_global] = 0.0
-            self.vy[hit_indices_global] = 0.0
-            self.vz[hit_indices_global] = 0.0
+            hit_local = np.where(ground_hits)[0]
+            hit_global = active_indices[hit_local]
+            
+            self.active[hit_global] = False
+            self.alts[hit_global] = 0.0

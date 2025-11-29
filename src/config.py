@@ -1,7 +1,9 @@
 # Physics Constants
 R_EARTH = 6371000.0  # Meters
-GRAVITY = 9.81  # m/s^2 - Gravitational acceleration
-DRAG_COEFFICIENT = 0.002  # Atmospheric drag coefficient (1/s)
+AIR_DENSITY = 1.225  # kg/m^3 (Sea level approx)
+DYNAMIC_VISCOSITY = 1.81e-5  # kg/(m*s) (Air at 15C)
+PARTICLE_DENSITY = 2500.0  # kg/m^3 (Typical for soil/ash)
+GRAVITY = 9.81  # m/s^2
 DEFAULT_YIELD_KT = 10.0  # Kilotons
 
 # Simulation Constants
