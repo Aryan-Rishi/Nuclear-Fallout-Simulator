@@ -7,6 +7,10 @@ def main():
     ORIGIN_LAT = 51.5074  # London
     ORIGIN_LON = -0.1278
     
+    # Weather Settings
+    IS_RAINING = True  # Set to True to enable rain
+    RAIN_INTENSITY_MMPH = 5.0  # Moderate rain (mm/hr)
+
     print(f"\n{'='*60}")
     print(f"NUCLEAR FALLOUT SIMULATION")
     print(f"{'='*60}")
