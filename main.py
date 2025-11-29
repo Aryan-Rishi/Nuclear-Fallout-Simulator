@@ -1,3 +1,5 @@
+import os
+import time
 from src.simulation import FalloutSimulation
 from src.grid import GridMapper
 
@@ -9,7 +11,7 @@ def main():
     
     # Weather Settings
     IS_RAINING = True  # Set to True to enable rain
-    RAIN_INTENSITY_MMPH = 5.0  # Moderate rain (mm/hr)
+    RAIN_INTENSITY_MMPH = 15.0  # Heavy rain (mm/hr)
 
     print(f"\n{'='*60}")
     print(f"NUCLEAR FALLOUT SIMULATION")
@@ -49,14 +51,32 @@ def main():
     # 3. Visualize
     mapper = GridMapper()
     
+    # Generate dynamic filenames
+    output_dir = "simulation_results"
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Get current timestamp format: YYYYMMDD_HHMMSS
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    
+    suffix = f"rain_{rain_val}mmph" if IS_RAINING else "dry"
+    
+    # Combine timestamp and suffix for unique filenames
+    f_airborne = os.path.join(output_dir, f"airborne_over_time_{suffix}_{timestamp}.png")
+    f_positions = os.path.join(output_dir, f"particle_positions_{suffix}_{timestamp}.png")
+    f_3d_time = os.path.join(output_dir, f"particle_positions_3d_time_evolution_{suffix}_{timestamp}.png")
+    f_deposition = os.path.join(output_dir, f"fallout_map_{suffix}_{timestamp}.png")
+    
     # Plot 1: Airborne particles over time
-    mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history)
+    mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history, filename=f_airborne)
     
     # Plot 2: Spatial distribution of all particles (2D)
-    mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON)
+    mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_positions)
     
     # Plot 3: 3D time evolution showing particles falling over time
-    mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON)
+    mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, filename=f_3d_time)
+    
+    # Plot 4: Deposition Map
+    mapper.plot_deposition(sim.particles, filename=f_deposition)
 
 if __name__ == "__main__":
     main()

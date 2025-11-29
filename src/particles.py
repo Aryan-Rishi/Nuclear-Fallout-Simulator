@@ -179,6 +179,12 @@ class ParticleManager:
         # vz = w_wind - v_settling
         w_total = w_wind - v_settling
         
+        # Apply extra downward velocity if raining (washout drag)
+        # Raindrops push particles down even if they don't capture them
+        # if rain_mmph > 0:
+             # Simple approximation: add small downward velocity proportional to rain intensity
+             # w_total -= (rain_mmph * 0.05) 
+        
         # Add turbulence to vertical motion
         w_total += turbulence_w
 

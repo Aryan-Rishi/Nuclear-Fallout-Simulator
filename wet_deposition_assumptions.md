@@ -52,3 +52,12 @@ This formula is widely used in atmospheric dispersion models (e.g., CALPUFF, HYS
 | Particle Size Effect | Ignored | Simplification | **Hardcoded**. Real scavenging is highly size-dependent. |
 | Cloud Geometry | Ignored | Simplification | **Hardcoded**. Rain is assumed to affect all altitudes equally. |
 
+---
+
+## 4. Future Improvements (Not Yet Implemented)
+
+### Rain Drag (Physical Down-Draft)
+*   **Concept**: Falling raindrops physically drag the surrounding air downwards, creating a downdraft that accelerates particle settling even if they aren't "captured" by the water droplets.
+*   **Current Status**: **Commented Out**.
+*   **Implementation**: `w_total -= (rain_mmph * 0.05)`
+*   **Reasoning**: This requires tuning. If set too high, it artificially forces all particles to the ground instantly, masking the stochastic nature of scavenging. It is preserved in the codebase for future tuning.

@@ -1,6 +1,8 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
+import os
+import time
 
 
 class GridMapper:
@@ -11,13 +13,16 @@ class GridMapper:
     def __init__(self):
         pass
 
-    def plot_deposition(self, particle_manager):
+    def plot_deposition(self, particle_manager, filename="fallout_map.png"):
         """
         Plots a scatter map of deposited particles.
         """
         lats = particle_manager.lats
         lons = particle_manager.lons
         active = particle_manager.active
+        
+        # Get timestamp for title
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
 
         # Plot only deposited particles (inactive)
         deposited_mask = ~active
@@ -41,17 +46,17 @@ class GridMapper:
             lons[active], lats[active], c="blue", s=1, alpha=0.1, label="Airborne"
         )
 
-        plt.title("Nuclear Fallout Deposition Map")
+        plt.title(f"Nuclear Fallout Deposition Map\nGenerated: {timestamp}")
         plt.xlabel("Longitude")
         plt.ylabel("Latitude")
         plt.legend()
         plt.grid(True)
 
         # Save to file instead of showing (better for headless environments)
-        plt.savefig("fallout_map.png")
-        print("Map saved to fallout_map.png")
+        plt.savefig(filename)
+        print(f"Map saved to {filename}")
 
-    def plot_airborne_over_time(self, time_history, airborne_history):
+    def plot_airborne_over_time(self, time_history, airborne_history, filename="airborne_over_time.png"):
         """
         Plots the number of airborne particles over time.
         
@@ -59,21 +64,24 @@ class GridMapper:
             time_history: List of time values (seconds)
             airborne_history: List of airborne particle counts
         """
+        # Get timestamp for title
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        
         plt.figure(figsize=(10, 6))
         plt.plot(time_history, airborne_history, linewidth=2, color='blue')
         plt.fill_between(time_history, airborne_history, alpha=0.3, color='blue')
         
-        plt.title("Airborne Particles Over Time", fontsize=14, fontweight='bold')
+        plt.title(f"Airborne Particles Over Time\nGenerated: {timestamp}", fontsize=14, fontweight='bold')
         plt.xlabel("Time (seconds)", fontsize=12)
         plt.ylabel("Number of Airborne Particles", fontsize=12)
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
         
-        plt.savefig("airborne_over_time.png", dpi=150)
-        print("Airborne time plot saved to airborne_over_time.png")
+        plt.savefig(filename, dpi=150)
+        print(f"Airborne time plot saved to {filename}")
         plt.close()
 
-    def plot_particle_positions(self, particle_manager, origin_lat, origin_lon):
+    def plot_particle_positions(self, particle_manager, origin_lat, origin_lon, filename="particle_positions.png"):
         """
         Plots the spatial distribution of all particles (airborne and deposited).
         
@@ -85,6 +93,9 @@ class GridMapper:
         lats = particle_manager.lats
         lons = particle_manager.lons
         active = particle_manager.active
+        
+        # Get timestamp for title
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         
         plt.figure(figsize=(12, 10))
         
@@ -128,7 +139,7 @@ class GridMapper:
             zorder=10
         )
         
-        plt.title("Particle Positions (Relative to Explosion)", fontsize=14, fontweight='bold')
+        plt.title(f"Particle Positions (Relative to Explosion)\nGenerated: {timestamp}", fontsize=14, fontweight='bold')
         plt.xlabel("Longitude", fontsize=12)
         plt.ylabel("Latitude", fontsize=12)
         plt.legend(loc='best', fontsize=10)
@@ -136,11 +147,11 @@ class GridMapper:
         plt.axis('equal')
         plt.tight_layout()
         
-        plt.savefig("particle_positions.png", dpi=150)
-        print("Particle positions plot saved to particle_positions.png")
+        plt.savefig(filename, dpi=150)
+        print(f"Particle positions plot saved to {filename}")
         plt.close()
 
-    def plot_3d_positions(self, particle_manager, origin_lat, origin_lon):
+    def plot_3d_positions(self, particle_manager, origin_lat, origin_lon, filename="particle_positions_3d.png"):
         """
         Plots particles in 3D space (longitude, latitude, altitude).
         
@@ -153,6 +164,9 @@ class GridMapper:
         lons = particle_manager.lons
         alts = particle_manager.alts
         active = particle_manager.active
+        
+        # Get timestamp for title
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         
         # Print diagnostic information
         print("\n=== 3D Particle Distribution Statistics ===")
@@ -226,7 +240,7 @@ class GridMapper:
         ax.set_xlabel("Longitude", fontsize=11, labelpad=10)
         ax.set_ylabel("Latitude", fontsize=11, labelpad=10)
         ax.set_zlabel("Altitude (m)", fontsize=11, labelpad=10)
-        ax.set_title("3D Particle Distribution", fontsize=14, fontweight='bold', pad=20)
+        ax.set_title(f"3D Particle Distribution\nGenerated: {timestamp}", fontsize=14, fontweight='bold', pad=20)
         
         # Fix aspect ratio - adjust z-axis scale
         # Get axis ranges
@@ -263,11 +277,11 @@ class GridMapper:
         ax.grid(True, alpha=0.3)
         
         plt.tight_layout()
-        plt.savefig("particle_positions_3d.png", dpi=150, bbox_inches='tight')
-        print("3D particle positions plot saved to particle_positions_3d.png")
+        plt.savefig(filename, dpi=150, bbox_inches='tight')
+        print(f"3D particle positions plot saved to {filename}")
         plt.close()
 
-    def plot_3d_time_evolution(self, snapshots, origin_lat, origin_lon):
+    def plot_3d_time_evolution(self, snapshots, origin_lat, origin_lon, filename="particle_positions_3d_time_evolution.png"):
         """
         Plots particle positions over time in 3D, showing trajectory evolution.
         
@@ -279,6 +293,9 @@ class GridMapper:
         if len(snapshots) == 0:
             print("No snapshots available for time evolution plot.")
             return
+        
+        # Get timestamp for title
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         
         print(f"\n=== Creating 3D Time Evolution ({len(snapshots)} snapshots) ===")
         
@@ -371,7 +388,7 @@ class GridMapper:
         ax.set_xlabel("Longitude", fontsize=12, labelpad=10)
         ax.set_ylabel("Latitude", fontsize=12, labelpad=10)
         ax.set_zlabel("Altitude (m)", fontsize=12, labelpad=10)
-        ax.set_title("3D Particle Time Evolution\n(Color: Blue→Purple→Orange→Red = Time Progression)", 
+        ax.set_title(f"3D Particle Time Evolution\n(Color: Blue→Purple→Orange→Red = Time Progression)\nGenerated: {timestamp}", 
                      fontsize=14, fontweight='bold', pad=20)
         
         # Set dark background for better color contrast
@@ -395,6 +412,6 @@ class GridMapper:
         ax.grid(True, alpha=0.3)
         
         plt.tight_layout()
-        plt.savefig("particle_positions_3d_time_evolution.png", dpi=150, bbox_inches='tight')
-        print("3D time evolution plot saved to particle_positions_3d_time_evolution.png\n")
+        plt.savefig(filename, dpi=150, bbox_inches='tight')
+        print(f"3D time evolution plot saved to {filename}\n")
         plt.close()
