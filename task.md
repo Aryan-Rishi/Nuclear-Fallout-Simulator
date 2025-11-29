@@ -17,6 +17,10 @@
     - Apply constant descent velocity ($V_{settling}$) to $z$.
 - [x] **Deposition Logic**
     - Check if $z \le 0$, freeze position, mark as deposited.
+- [ ] **Radioactive Decay**
+    - `ParticleManager`: Track activity and apply decay $A(t) = A_0 e^{-\lambda t}$.
+- [ ] **Variable Particle Size (Stokes' Law)**
+    - `ParticleManager`: Assign random diameters and calculate $V_{settling}$ dynamically.
 
 ## Phase 2: Data & Visualization (Analysis)
 **Goal**: Aggregate data and visualize fallout concentration.
@@ -28,3 +32,7 @@
     - `GridMapper.plot_heatmap`: Render the 2D grid using `matplotlib`.
 - [ ] **Real Wind Data Integration** (Future)
     - `WindModel`: Integrate `xarray` for GFS/ECMWF data.
+- [ ] **Rain Event Integration** (Future)
+    - `RainEvent: Add rain event to `ParticleManager.update`.
+- [ ] **Real Elevation Data Integration** (Future)
+    - `GridMapper`: Integrate `xarray` for GFS/ECMWF data.
