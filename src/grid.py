@@ -15,11 +15,12 @@ class GridMapper:
 
     def plot_deposition(self, particle_manager, filename="fallout_map.png"):
         """
-        Plots a scatter map of deposited particles.
+        Plots a scatter map of deposited particles colored by their radioactivity.
         """
         lats = particle_manager.lats
         lons = particle_manager.lons
         active = particle_manager.active
+        activity = particle_manager.activity
         
         # Get timestamp for title
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -31,26 +32,37 @@ class GridMapper:
             print("No deposition to plot yet.")
             return
 
-        plt.figure(figsize=(10, 8))
-        plt.scatter(
+        plt.figure(figsize=(12, 10))
+        
+        # Use log scale for activity if it spans orders of magnitude
+        # Add epsilon to avoid log(0)
+        activities_plotted = activity[deposited_mask]
+        
+        scatter = plt.scatter(
             lons[deposited_mask],
             lats[deposited_mask],
-            c="red",
-            s=1,
-            alpha=0.5,
-            label="Fallout",
+            c=activities_plotted,
+            cmap='hot_r', # Red/Yellow for high activity
+            s=10,
+            alpha=0.7,
+            label="Fallout (Deposited)",
+            edgecolors='none'
         )
+        
+        # Add colorbar
+        cbar = plt.colorbar(scatter)
+        cbar.set_label('Radioactivity (Becquerels)', rotation=270, labelpad=15)
 
         # Plot active particles lightly
         plt.scatter(
             lons[active], lats[active], c="blue", s=1, alpha=0.1, label="Airborne"
         )
 
-        plt.title(f"Nuclear Fallout Deposition Map\nGenerated: {timestamp}")
+        plt.title(f"Nuclear Fallout Deposition Map (Radioactivity)\nGenerated: {timestamp}", fontsize=14)
         plt.xlabel("Longitude")
         plt.ylabel("Latitude")
-        plt.legend()
-        plt.grid(True)
+        plt.legend(loc='upper right')
+        plt.grid(True, alpha=0.3)
 
         # Save to file instead of showing (better for headless environments)
         plt.savefig(filename)

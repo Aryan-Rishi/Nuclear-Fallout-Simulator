@@ -8,6 +8,8 @@ from src.config import (
     DRAG_COEFFICIENT,
     SCAVENGING_COEFFICIENT_A,
     SCAVENGING_EXPONENT_B,
+    DECAY_CONSTANT_LAMBDA,
+    INITIAL_ACTIVITY_BQ,
 )
 
 
@@ -31,6 +33,7 @@ class ParticleManager:
 
         # Properties
         self.diameters = np.array([])  # Particle diameters in meters
+        self.activity = np.array([])   # Radioactivity in Becquerels (Bq)
 
         # Status
         self.active = np.array([], dtype=bool)
@@ -71,6 +74,12 @@ class ParticleManager:
         # Clip to reasonable range (1 micron to 2mm)
         self.diameters = np.clip(self.diameters, 1e-6, 2e-3)
 
+        # 5. Initial Activity (Proportional to volume ~ d^3)
+        # Assume INITIAL_ACTIVITY_BQ is for a reference diameter of 100 microns
+        ref_diameter = 1e-4
+        vol_ratio = (self.diameters / ref_diameter)**3
+        self.activity = INITIAL_ACTIVITY_BQ * vol_ratio
+
         # 5. Initial Velocities (Radial Blast)
         speed_radial = 50.0 * (yield_kt**0.15)
         self.vx = speed_radial * np.cos(theta)
@@ -90,7 +99,14 @@ class ParticleManager:
         3. Apply Wet Deposition (if raining)
         4. Update positions
         5. Check ground collision
+        6. Apply Radioactive Decay
         """
+        
+        # === STEP -1: Radioactive Decay (Happens to ALL particles, active or deposited) ===
+        # A(t) = A(t-dt) * exp(-lambda * dt)
+        decay_factor = np.exp(-DECAY_CONSTANT_LAMBDA * dt)
+        self.activity *= decay_factor
+        
         if not np.any(self.active):
             return
 
@@ -182,8 +198,8 @@ class ParticleManager:
         # Apply extra downward velocity if raining (washout drag)
         # Raindrops push particles down even if they don't capture them
         # if rain_mmph > 0:
-             # Simple approximation: add small downward velocity proportional to rain intensity
-             # w_total -= (rain_mmph * 0.05) 
+        #      # Simple approximation: add small downward velocity proportional to rain intensity
+        #      # w_total -= (rain_mmph * 0.05) 
         
         # Add turbulence to vertical motion
         w_total += turbulence_w
