@@ -1,6 +1,14 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
+try:
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+    CARTOPY_AVAILABLE = True
+except ImportError:
+    CARTOPY_AVAILABLE = False
+    print("Warning: cartopy not available. Geographic maps will not work.")
+    print("Install with: pip install cartopy")
 
 
 class GridMapper:
@@ -398,3 +406,273 @@ class GridMapper:
         plt.savefig("particle_positions_3d_time_evolution.png", dpi=150, bbox_inches='tight')
         print("3D time evolution plot saved to particle_positions_3d_time_evolution.png\n")
         plt.close()
+
+    def plot_geographic_snapshots(self, snapshots, origin_lat, origin_lon, num_snapshots=5):
+        """
+        Creates geographic map visualizations at different time steps.
+        
+        Args:
+            snapshots: List of particle state snapshots from simulation
+            origin_lat: Original explosion latitude
+            origin_lon: Original explosion longitude
+            num_snapshots: Number of time snapshots to generate (default 5)
+        """
+        # Check dependencies
+        if not CARTOPY_AVAILABLE:
+            print("Cartopy not available. Install with: conda install -c conda-forge cartopy")
+            return
+        
+        if not snapshots:
+            print("No snapshots available for geographic visualization.")
+            return
+        
+        # Suppress known cartopy warnings
+        import warnings
+        from scipy.stats import gaussian_kde
+        warnings.filterwarnings('ignore', category=RuntimeWarning, module='shapely')
+        
+        print(f"\n=== Creating {num_snapshots} Geographic Map Snapshots ===")
+        
+        # Select evenly spaced snapshots
+        total = len(snapshots)
+        indices = list(range(total)) if total <= num_snapshots else np.linspace(0, total-1, num_snapshots, dtype=int)
+        
+        # Calculate global max weight across all snapshots for consistent color scale
+        print("  Calculating global weight scale...")
+        global_max_weight = 0
+        for idx in indices:
+            snap = snapshots[idx]
+            weights = self._calculate_particle_weights(snap['lons'], snap['lats'])
+            global_max_weight = max(global_max_weight, weights.max() if len(weights) > 0 else 0)
+        
+        print(f"  Global max weight: {global_max_weight:.4f}")
+        
+        # Create regional boundaries feature once (reusable)
+        uk_regions = cfeature.NaturalEarthFeature(
+            category='cultural', name='admin_1_states_provinces_lines',
+            scale='50m', facecolor='none'
+        )
+        
+        for plot_num, idx in enumerate(indices):
+            # Extract snapshot data
+            snap = snapshots[idx]
+            lons, lats = snap['lons'], snap['lats']
+            time_hours = snap['time'] / 3600
+            
+            # Setup figure and map projection
+            fig, ax = plt.subplots(figsize=(12, 10), subplot_kw={'projection': ccrs.PlateCarree()})
+            
+            # Set map extent with 2-degree padding around particles
+            padding = 2
+            ax.set_extent([
+                lons.min() - padding, lons.max() + padding,
+                lats.min() - padding, lats.max() + padding
+            ], crs=ccrs.PlateCarree())
+            
+            # Add base map features
+            ax.add_feature(cfeature.LAND, facecolor='white', alpha=0.5, zorder=0)
+            ax.add_feature(cfeature.OCEAN, facecolor='#4A90E2', alpha=0.5, zorder=0)
+            ax.add_feature(cfeature.COASTLINE, linewidth=0.8, edgecolor='black', zorder=2)
+            ax.add_feature(cfeature.BORDERS, linewidth=0.5, edgecolor='gray', linestyle=':', zorder=2)
+            ax.add_feature(uk_regions, linewidth=0.3, edgecolor='#888888', linestyle=':', alpha=0.7, zorder=2)
+            
+            # Add gridlines
+            gridlines = ax.gridlines(draw_labels=True, linewidth=0.5, color='gray', alpha=0.5, linestyle='--')
+            gridlines.top_labels = gridlines.right_labels = False
+            
+            # Calculate particle weights using kernel density estimation
+            weights = self._calculate_particle_weights(lons, lats)
+            
+            # Plot particles as scatter with CONSISTENT color scale
+            scatter = ax.scatter(
+                lons, lats, c=weights, cmap='YlOrRd',
+                transform=ccrs.PlateCarree(), alpha=0.6, s=20,
+                vmin=0, vmax=global_max_weight,  # Use global max for all plots
+                zorder=10
+            )
+            
+            # Add colorbar and labels
+            plt.colorbar(scatter, ax=ax, pad=0.05, shrink=0.8, label='Particle Weight')
+            ax.set_title(f"Particle Distribution at t={time_hours:.2f} hours", 
+                        fontsize=14, fontweight='bold', pad=15)
+            
+            # Add statistics box
+            stats = f"Airborne: {snap['airborne_count']}\nDeposited: {len(lats) - snap['airborne_count']}"
+            ax.text(0.02, 0.98, stats, transform=ax.transAxes, fontsize=11,
+                   verticalalignment='top', zorder=11, fontweight='bold',
+                   bbox=dict(boxstyle='round', facecolor='white', alpha=0.9, 
+                            edgecolor='gray', linewidth=1.5))
+            
+            # Set white backgrounds
+            fig.patch.set_facecolor('white')
+            ax.patch.set_facecolor('white')
+            ax.set_facecolor('white')
+            ax.set_frame_on(True)
+            
+            # Save figure
+            filename = f"geographic_map_t{plot_num+1}_of_{num_snapshots}.png"
+            plt.savefig(filename, dpi=200, bbox_inches='tight', facecolor='white')
+            print(f"  Saved: {filename} (t={time_hours:.2f}h, particles: {len(lons)})")
+            plt.close(fig)
+        
+        print(f"Geographic map snapshots complete!\n")
+    
+    def _calculate_particle_weights(self, lons, lats):
+        """Calculate particle density weights using Gaussian KDE."""
+        from scipy.stats import gaussian_kde
+        
+        if len(lons) <= 1:
+            return np.ones(len(lons))
+        
+        try:
+            positions = np.vstack([lons, lats])
+            kernel = gaussian_kde(positions)
+            return kernel(positions)
+        except:
+            return np.ones(len(lons))
+    
+    def plot_3d_geographic_snapshots(self, snapshots, origin_lat, origin_lon, num_snapshots=5):
+        """
+        Creates 3D geographic visualizations showing altitude along with lat/lon over time.
+        """
+        if not CARTOPY_AVAILABLE:
+            print("Cartopy not available. Install with: pip install cartopy")
+            return
+        
+        if not snapshots:
+            print("No snapshots available for 3D geographic visualization.")
+            return
+            
+        # Suppress shapely warnings
+        import warnings
+        warnings.filterwarnings('ignore', category=RuntimeWarning, module='shapely')
+        
+        print(f"\n=== Creating {num_snapshots} 3D Geographic Snapshots ===")
+        
+        # 1. Select snapshots
+        total = len(snapshots)
+        indices = list(range(total)) if total <= num_snapshots else np.linspace(0, total-1, num_snapshots, dtype=int)
+        
+        # 2. Calculate global scales and view bounds
+        print("  Calculating global scales and bounds...")
+        global_max_weight = 0
+        global_max_alt = 0
+        all_lons = []
+        all_lats = []
+        
+        for idx in indices:
+            snap = snapshots[idx]
+            weights = self._calculate_particle_weights(snap['lons'], snap['lats'])
+            global_max_weight = max(global_max_weight, weights.max() if len(weights) > 0 else 0)
+            global_max_alt = max(global_max_alt, snap['alts'].max() if len(snap['alts']) > 0 else 0)
+            all_lons.extend(snap['lons'])
+            all_lats.extend(snap['lats'])
+            
+        # Add padding to view bounds
+        padding = 2.0
+        lon_min, lon_max = min(all_lons) - padding, max(all_lons) + padding
+        lat_min, lat_max = min(all_lats) - padding, max(all_lats) + padding
+        
+        # 3. Generate plots
+        for plot_num, idx in enumerate(indices):
+            snap = snapshots[idx]
+            lons, lats, alts = snap['lons'], snap['lats'], snap['alts']
+            time_hours = snap['time'] / 3600
+            
+            fig = plt.figure(figsize=(16, 12))
+            ax = fig.add_subplot(111, projection='3d')
+            
+            # Set constant view limits
+            ax.set_xlim(lon_min, lon_max)
+            ax.set_ylim(lat_min, lat_max)
+            if global_max_alt > 0:
+                ax.set_zlim(-50, global_max_alt * 1.1)
+            
+            # Draw map wireframe
+            self._draw_3d_map_wireframe(ax, lon_min, lon_max, lat_min, lat_max)
+            
+            # Plot particles
+            weights = self._calculate_particle_weights(lons, lats)
+            scatter = ax.scatter(lons, lats, alts, c=weights, cmap='YlOrRd',
+                                alpha=0.8, s=40, vmin=0, vmax=global_max_weight,
+                                edgecolors='none', zorder=10)
+            
+            # Configure appearance
+            ax.set_xlabel('Longitude', fontsize=12, labelpad=10)
+            ax.set_ylabel('Latitude', fontsize=12, labelpad=10)
+            ax.set_zlabel('Altitude (m)', fontsize=12, labelpad=10)
+            ax.set_title(f'3D Geographic Distribution at t={time_hours:.2f} hours\n'
+                        f'Airborne: {snap["airborne_count"]}, Deposited: {len(lats) - snap["airborne_count"]}',
+                        fontsize=14, fontweight='bold', pad=20)
+            
+            # View angle (Side view)
+            ax.view_init(elev=20, azim=-60)
+            
+            # White background styling
+            ax.set_facecolor('white')
+            for axis in [ax.xaxis, ax.yaxis, ax.zaxis]:
+                axis.pane.set_facecolor('white')
+                axis._axinfo["grid"]['color'] = "#DDDDDD"
+            
+            # Colorbar
+            cbar = fig.colorbar(scatter, ax=ax, pad=0.1, shrink=0.7)
+            cbar.set_label('Particle Density Weight', fontsize=11)
+            
+            # Save
+            filename = f"geographic_3d_map_t{plot_num+1}_of_{num_snapshots}.png"
+            plt.savefig(filename, dpi=150, bbox_inches='tight', facecolor='white')
+            print(f"  Saved: {filename} (t={time_hours:.2f}h)")
+            plt.close(fig)
+        
+        print(f"3D geographic snapshots complete!\n")
+
+    def _draw_3d_map_wireframe(self, ax, lon_min, lon_max, lat_min, lat_max):
+        """Helper to draw clipped map wireframes in 3D."""
+        # Use High-Resolution (10m) geometries for crisp detail
+        coastlines = list(cfeature.NaturalEarthFeature(
+            category='physical', name='coastline', scale='10m').geometries())
+            
+        borders = list(cfeature.NaturalEarthFeature(
+            category='cultural', name='admin_0_boundary_lines_land', scale='10m').geometries())
+            
+        all_geoms = coastlines + borders
+        
+        # Z-level for map lines
+        map_z = -5
+        
+        for geom in all_geoms:
+            try:
+                if geom.geom_type in ['LineString', 'MultiLineString']:
+                    # Determine style
+                    is_coast = geom in coastlines
+                    color = 'black' if is_coast else '#333333'
+                    lw = 2.5 if is_coast else 1.0
+                    style = '-' if is_coast else ':'
+                    
+                    if geom.geom_type == 'LineString':
+                        parts = [geom]
+                    else:
+                        parts = geom.geoms
+                        
+                    for part in parts:
+                        coords = np.array(part.coords)
+                        # Check intersection with view bounds
+                        if (coords[:, 0].max() > lon_min and coords[:, 0].min() < lon_max and
+                            coords[:, 1].max() > lat_min and coords[:, 1].min() < lat_max):
+                            
+                            # Clip to bounds manually by inserting NaNs for points outside
+                            mask = (coords[:, 0] >= lon_min) & (coords[:, 0] <= lon_max) & \
+                                   (coords[:, 1] >= lat_min) & (coords[:, 1] <= lat_max)
+                            
+                            if np.any(mask):
+                                # Create clipped coordinates
+                                clipped_x = coords[:, 0].copy()
+                                clipped_y = coords[:, 1].copy()
+                                clipped_x[~mask] = np.nan
+                                clipped_y[~mask] = np.nan
+                                
+                                ax.plot(clipped_x, clipped_y, map_z,
+                                       color=color, linewidth=lw, linestyle=style, 
+                                       alpha=0.9, zorder=2)
+            except:
+                continue

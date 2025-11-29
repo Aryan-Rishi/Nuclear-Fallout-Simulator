@@ -39,13 +39,19 @@ def main():
     mapper = GridMapper()
     
     # Plot 1: Airborne particles over time
-    mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history)
+    # mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history)
     
-    # Plot 2: Spatial distribution of all particles (2D)
-    mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON)
+    # # Plot 2: Spatial distribution of all particles (2D)
+    # mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON)
     
-    # Plot 3: 3D time evolution showing particles falling over time
-    mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON)
+    # # Plot 3: 3D time evolution showing particles falling over time
+    # mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON)
+    
+    # Plot 4: Geographic maps at 5 different time points (2D maps)
+    # mapper.plot_geographic_snapshots(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, num_snapshots=5)
+    
+    # Plot 5: NEW - 3D geographic maps showing altitude over time
+    mapper.plot_3d_geographic_snapshots(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, num_snapshots=5)
 
 if __name__ == "__main__":
     main()
