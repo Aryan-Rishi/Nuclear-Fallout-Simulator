@@ -6,4 +6,5 @@ DEFAULT_YIELD_KT = 10.0  # Kilotons
 
 # Simulation Constants
 DT = 60.0  # Time step in seconds
-MAX_TIME_STEPS = 1000  # Safety limit for the loop
+MAX_TIME_STEPS = 100  # Increase to allow more snapshots before completion
+# NOTE: Set to 1000 for complete deposition simulation
