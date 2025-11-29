@@ -18,12 +18,12 @@ class WindModel:
         Returns:
             tuple: (u, v, w) arrays in m/s.
         """
-        # Mock Data: Constant wind blowing East (u > 0)
+        # Zero wind for testing particle physics
         # u = Zonal (West-East), v = Meridional (South-North), w = Vertical
         
         count = len(lats)
-        u = np.full(count, 5.0)   # 5 m/s East
-        v = np.full(count, 2.0)   # 2 m/s North
-        w = np.zeros(count)       # No vertical wind component for now
+        u = np.zeros(count)  # No wind
+        v = np.zeros(count)  # No wind
+        w = np.zeros(count)  # No wind
         
         return u, v, w

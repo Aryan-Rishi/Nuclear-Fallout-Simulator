@@ -1,6 +1,7 @@
 # Physics Constants
 R_EARTH = 6371000.0  # Meters
-SETTLING_VELOCITY = 0.01  # m/s
+GRAVITY = 9.81  # m/s^2 - Gravitational acceleration
+DRAG_COEFFICIENT = 0.002  # Atmospheric drag coefficient (1/s)
 DEFAULT_YIELD_KT = 10.0  # Kilotons
 
 # Simulation Constants

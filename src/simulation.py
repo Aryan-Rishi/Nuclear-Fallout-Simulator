@@ -16,6 +16,10 @@ class FalloutSimulation:
         # initialise
         self.particles.initialise_cloud(yield_kt, origin_lat, origin_lon, num_particles)
         self.time_elapsed = 0.0
+        
+        # Track simulation history
+        self.time_history = []
+        self.airborne_history = []
 
     def run(self):
         """
@@ -24,6 +28,11 @@ class FalloutSimulation:
         print("Starting Simulation...")
 
         for step in range(MAX_TIME_STEPS):
+            # Track current state
+            active_count = np.sum(self.particles.active)
+            self.time_history.append(self.time_elapsed)
+            self.airborne_history.append(active_count)
+            
             # Check if all particles are deposited
             if not np.any(self.particles.active):
                 print(f"All particles deposited at t={self.time_elapsed:.1f}s")
@@ -34,7 +43,6 @@ class FalloutSimulation:
             self.time_elapsed += DT
 
             if step % 10 == 0:
-                active_count = np.sum(self.particles.active)
                 print(
                     f"Step {step}: t={self.time_elapsed:.1f}s, Airborne={active_count}"
                 )
