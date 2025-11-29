@@ -14,5 +14,5 @@ SCAVENGING_EXPONENT_B = 0.8
 
 # Simulation Constants
 DT = 60.0  # Time step in seconds
-MAX_TIME_STEPS = 100  # Increase to allow more snapshots before completion
+MAX_TIME_STEPS = 5000  # Increased to 5000 to ensure complete deposition
 # NOTE: Set to 1000 for complete deposition simulation

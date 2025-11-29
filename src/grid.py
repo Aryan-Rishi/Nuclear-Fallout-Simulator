@@ -284,6 +284,7 @@ class GridMapper:
     def plot_3d_time_evolution(self, snapshots, origin_lat, origin_lon, filename="particle_positions_3d_time_evolution.png"):
         """
         Plots particle positions over time in 3D, showing trajectory evolution.
+        Includes final deposited particles from the last snapshot to show dispersion.
         
         Args:
             snapshots: List of particle state snapshots from simulation
@@ -316,7 +317,7 @@ class GridMapper:
                                                          N=n_bins)
         colors = [cmap_custom(i/max(len(snapshots)-1, 1)) for i in range(len(snapshots))]
         
-        # Plot each snapshot with different color
+        # 1. Plot trajectories (airborne particles)
         for idx, snapshot in enumerate(snapshots):
             lats = snapshot['lats']
             lons = snapshot['lons']
@@ -324,40 +325,100 @@ class GridMapper:
             active = snapshot['active']
             time_elapsed = snapshot['time']
             
-            # ONLY PLOT AIRBORNE PARTICLES (not deposited ones)
-            # This prevents accumulation of deposited particles in later snapshots
+            # Only plot airborne particles for trajectory history
             airborne_mask = active
             
-            if np.sum(airborne_mask) == 0:
-                print(f"  Skipping snapshot {idx} (no airborne particles)")
-                continue
-            
-            # Only plot every Nth particle to avoid overcrowding
-            airborne_indices = np.where(airborne_mask)[0]
-            sample_rate = max(1, len(airborne_indices) // 100)  # Plot ~100 particles per snapshot
-            sample_indices = airborne_indices[::sample_rate]
-            
-            # Calculate alpha (opacity) - keep good visibility throughout
-            alpha = 0.7 + 0.2 * (idx / max(len(snapshots)-1, 1))  # 0.7 to 0.9
-            
-            # Calculate size - larger for later times
-            point_size = 35 + 45 * (idx / max(len(snapshots)-1, 1))  # 35 to 80
+            if np.sum(airborne_mask) > 0:
+                # Only plot every Nth particle to avoid overcrowding
+                airborne_indices = np.where(airborne_mask)[0]
+                sample_rate = max(1, len(airborne_indices) // 100)  # Plot ~100 particles per snapshot
+                sample_indices = airborne_indices[::sample_rate]
+                
+                # Calculate alpha (opacity) - fade out older snapshots slightly
+                alpha = 0.4 + 0.5 * (idx / max(len(snapshots)-1, 1))
+                
+                # Calculate size
+                point_size = 20 + 30 * (idx / max(len(snapshots)-1, 1))
+                
+                ax.scatter(
+                    lons[sample_indices],
+                    lats[sample_indices],
+                    alts[sample_indices],
+                    c=[colors[idx]],
+                    s=point_size,
+                    alpha=alpha,
+                    # No label for every single snapshot to keep legend clean
+                    edgecolors='none',
+                    linewidths=0
+                )
+
+        # 2. Plot FINAL DEPOSITION (ground state)
+        # Use the last snapshot to show where everything landed
+        last_snapshot = snapshots[-1]
+        lats_final = last_snapshot['lats']
+        lons_final = last_snapshot['lons']
+        active_final = last_snapshot['active']
+        
+        # Identify deposited particles (inactive in last snapshot)
+        deposited_mask = ~active_final
+        
+        if np.sum(deposited_mask) > 0:
+            deposited_indices = np.where(deposited_mask)[0]
+            # Sample rate for deposition (show more than airborne to define the map)
+            sample_rate_dep = max(1, len(deposited_indices) // 500) 
+            sample_indices_dep = deposited_indices[::sample_rate_dep]
             
             ax.scatter(
-                lons[sample_indices],
-                lats[sample_indices],
-                alts[sample_indices],
-                c=[colors[idx]],
-                s=point_size,
-                alpha=alpha,
-                label=f"t={time_elapsed/60:.1f}min ({snapshot['airborne_count']} airborne)",
-                edgecolors='white',  # White edge for better visibility
-                linewidths=0.8
+                lons_final[sample_indices_dep],
+                lats_final[sample_indices_dep],
+                np.zeros_like(lons_final[sample_indices_dep]), # Force z=0 visually
+                c='red',
+                s=15,
+                alpha=0.8,
+                label=f"Final Deposition ({np.sum(deposited_mask)} particles)",
+                edgecolors='darkred',
+                linewidths=0.5,
+                marker='x' # Different marker for ground impact
             )
+            print(f"  Added final deposition layer: {np.sum(deposited_mask)} particles")
+
+        # Add legends manually for clarity: Start, End, Deposited, Origin, and intermediate steps
+        from matplotlib.lines import Line2D
+        custom_lines = []
+        
+        # Start
+        custom_lines.append(Line2D([0], [0], marker='o', color='w', markerfacecolor=colors[0], markersize=10, label='Start (t=0)'))
+        
+        # Intermediate steps (sample ~5 evenly spaced steps if possible)
+        num_snapshots = len(snapshots)
+        if num_snapshots > 2:
+            # Select indices for intermediate steps (excluding 0 and last)
+            step_count = min(5, num_snapshots - 2)
+            indices = np.linspace(1, num_snapshots - 2, step_count, dtype=int)
             
-            print(f"  Snapshot {idx+1}/{len(snapshots)}: t={time_elapsed:.0f}s, "
-                  f"Alt range: {np.min(alts):.0f}-{np.max(alts):.0f}m, "
-                  f"Airborne: {snapshot['airborne_count']}")
+            for idx in indices:
+                time_val = snapshots[idx]['time']
+                time_label = f"{time_val:.0f}s"
+                if time_val >= 60:
+                    time_label = f"{time_val/60:.1f}m"
+                if time_val >= 3600:
+                    time_label = f"{time_val/3600:.1f}h"
+                    
+                custom_lines.append(Line2D([0], [0], marker='o', color='w', markerfacecolor=colors[idx], markersize=8, label=f't={time_label}'))
+        
+        # End
+        end_time = snapshots[-1]['time']
+        end_label = f"{end_time:.0f}s"
+        if end_time >= 60:
+            end_label = f"{end_time/60:.1f}m"
+        if end_time >= 3600:
+            end_label = f"{end_time/3600:.1f}h"
+            
+        custom_lines.append(Line2D([0], [0], marker='o', color='w', markerfacecolor=colors[-1], markersize=10, label=f'End (t={end_label})'))
+        
+        # Deposited & Origin
+        custom_lines.append(Line2D([0], [0], marker='x', color='w', markeredgecolor='red', markersize=8, label='Deposited (Ground)'))
+        custom_lines.append(Line2D([0], [0], marker='*', color='w', markerfacecolor='yellow', markeredgecolor='black', markersize=15, label='Origin'))
         
         # Mark explosion origin
         ax.scatter(
@@ -369,7 +430,6 @@ class GridMapper:
             marker="*",
             edgecolors="black",
             linewidths=3,
-            label="Explosion Origin",
             zorder=1000
         )
         
@@ -388,7 +448,7 @@ class GridMapper:
         ax.set_xlabel("Longitude", fontsize=12, labelpad=10)
         ax.set_ylabel("Latitude", fontsize=12, labelpad=10)
         ax.set_zlabel("Altitude (m)", fontsize=12, labelpad=10)
-        ax.set_title(f"3D Particle Time Evolution\n(Color: Blue→Purple→Orange→Red = Time Progression)\nGenerated: {timestamp}", 
+        ax.set_title(f"3D Particle Time Evolution & Final Deposition\nGenerated: {timestamp}", 
                      fontsize=14, fontweight='bold', pad=20)
         
         # Set dark background for better color contrast
@@ -400,15 +460,8 @@ class GridMapper:
         # Set viewing angle
         ax.view_init(elev=20, azim=45)
         
-        # Create custom legend (only show first, middle, last + origin)
-        handles, labels = ax.get_legend_handles_labels()
-        if len(handles) > 6:
-            # Show first, a couple middle ones, last, and origin
-            indices = [0, len(snapshots)//3, 2*len(snapshots)//3, len(snapshots)-1, -2, -1]
-            handles = [handles[i] for i in indices if i < len(handles)]
-            labels = [labels[i] for i in indices if i < len(labels)]
-        
-        ax.legend(handles, labels, loc='upper left', fontsize=9, framealpha=0.9)
+        # Use the custom lines for the legend
+        ax.legend(handles=custom_lines, loc='upper left', fontsize=9, framealpha=0.9)
         ax.grid(True, alpha=0.3)
         
         plt.tight_layout()

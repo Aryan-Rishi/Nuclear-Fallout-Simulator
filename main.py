@@ -11,7 +11,7 @@ def main():
     
     # Weather Settings
     IS_RAINING = True  # Set to True to enable rain
-    RAIN_INTENSITY_MMPH = 15.0  # Heavy rain (mm/hr)
+    RAIN_INTENSITY_MMPH = 5.0  # Heavy rain (mm/hr)
 
     print(f"\n{'='*60}")
     print(f"NUCLEAR FALLOUT SIMULATION")
@@ -46,7 +46,10 @@ def main():
     )
     
     # 2. Run (save snapshots every 1 step to capture all intermediate states)
-    sim.run(snapshot_interval=1)
+    # Increase snapshot_interval to avoid too many snapshots for long runs (e.g. 5000 steps)
+    # Aim for ~100 snapshots total
+    snapshot_int = 5  
+    sim.run(snapshot_interval=snapshot_int)
     
     # 3. Visualize
     mapper = GridMapper()
@@ -58,13 +61,14 @@ def main():
     # Get current timestamp format: YYYYMMDD_HHMMSS
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     
-    suffix = f"rain_{rain_val}mmph" if IS_RAINING else "dry"
+    # Determine prefix: 'r' for rain, 'd' for dry
+    prefix = "r" if IS_RAINING else "d"
     
-    # Combine timestamp and suffix for unique filenames
-    f_airborne = os.path.join(output_dir, f"airborne_over_time_{suffix}_{timestamp}.png")
-    f_positions = os.path.join(output_dir, f"particle_positions_{suffix}_{timestamp}.png")
-    f_3d_time = os.path.join(output_dir, f"particle_positions_3d_time_evolution_{suffix}_{timestamp}.png")
-    f_deposition = os.path.join(output_dir, f"fallout_map_{suffix}_{timestamp}.png")
+    # Format: PREFIX_TIMESTAMP_INDEX_NAME.png
+    f_airborne = os.path.join(output_dir, f"{prefix}_{timestamp}_01_airborne_over_time.png")
+    f_positions = os.path.join(output_dir, f"{prefix}_{timestamp}_02_particle_positions.png")
+    f_3d_time = os.path.join(output_dir, f"{prefix}_{timestamp}_03_3d_evolution.png")
+    f_deposition = os.path.join(output_dir, f"{prefix}_{timestamp}_04_fallout_map.png")
     
     # Plot 1: Airborne particles over time
     mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history, filename=f_airborne)
