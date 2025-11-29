@@ -9,9 +9,10 @@ class FalloutSimulation:
     Orchestrator for the simulation.
     """
 
-    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000):
+    def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000, rain_mmph=0.0):
         self.particles = ParticleManager()
         self.wind = WindModel()
+        self.rain_mmph = rain_mmph
 
         # initialise
         self.particles.initialise_cloud(yield_kt, origin_lat, origin_lon, num_particles)
@@ -20,6 +21,11 @@ class FalloutSimulation:
         # Track simulation history
         self.time_history = []
         self.airborne_history = []
+        
+        if self.rain_mmph > 0:
+            print(f"Weather Condition: RAIN (Intensity: {self.rain_mmph} mm/h)")
+        else:
+            print("Weather Condition: DRY")
 
     def run(self):
         """
@@ -39,7 +45,7 @@ class FalloutSimulation:
                 break
 
             # Update Physics
-            self.particles.update(DT, self.wind)
+            self.particles.update(DT, self.wind, self.rain_mmph)
             self.time_elapsed += DT
 
             if step % 10 == 0:

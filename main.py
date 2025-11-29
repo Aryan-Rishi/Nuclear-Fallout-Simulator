@@ -7,8 +7,19 @@ def main():
     ORIGIN_LAT = 51.5074  # London
     ORIGIN_LON = -0.1278
     
+    # Weather Settings
+    IS_RAINING = True  # Set to True to enable rain
+    RAIN_INTENSITY_MMPH = 5.0  # Moderate rain (mm/hr)
+    
     # 1. Setup
-    sim = FalloutSimulation(YIELD_KT, ORIGIN_LAT, ORIGIN_LON, num_particles=2000)
+    rain_val = RAIN_INTENSITY_MMPH if IS_RAINING else 0.0
+    sim = FalloutSimulation(
+        YIELD_KT, 
+        ORIGIN_LAT, 
+        ORIGIN_LON, 
+        num_particles=2000,
+        rain_mmph=rain_val
+    )
     
     # 2. Run
     sim.run()
