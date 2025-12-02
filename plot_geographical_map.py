@@ -1,207 +1,250 @@
 """
-Create a geographical map of particle deposition.
+create a geographical map of particle deposition using cartopy.
+modern dark theme visualization.
 """
 import numpy as np
 import matplotlib.pyplot as plt
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
-from matplotlib.colors import LogNorm
-from scipy.stats import gaussian_kde
+from matplotlib.colors import LogNorm, LinearSegmentedColormap
 import os
 import time
 
-from src.simulation import FalloutSimulation
+# dark theme color palette
+COLORS = {
+    'background': '#0d1117',
+    'land': '#161b22',
+    'ocean': '#0d1117',
+    'coastline': '#30363d',
+    'borders': '#21262d',
+    'grid': '#21262d',
+    'text': '#e6edf3',
+    'text_secondary': '#8b949e',
+    'deposited': '#f97583',
+    'airborne': '#58a6ff',
+    'ground_zero': '#ffd33d',
+    'accent': '#a371f7',
+}
 
-def plot_deposition_map():
+def create_deposition_cmap():
+    """create a custom colormap that works well on dark backgrounds."""
+    colors = [
+        (0.0, '#1a1a2e'),
+        (0.2, '#4a1942'),
+        (0.4, '#c73866'),
+        (0.6, '#fe7e6d'),
+        (0.8, '#ffce45'),
+        (1.0, '#ffffc7'),
+    ]
+    return LinearSegmentedColormap.from_list('deposition_dark', 
+        [(pos, col) for pos, col in colors])
+
+
+def plot_deposition_map(particle_manager, wind_model, origin_lat, origin_lon, yield_kt):
     """
-    Create a 2D geographical map showing particle deposition.
+    create a 2d geographical map showing particle deposition and airborne particles.
     """
-    YIELD_KT = 50 * 10 ** 3
-    ORIGIN_LAT = 51.5074  # London
-    ORIGIN_LON = -0.1278
-    
     print("\n" + "="*70)
-    print("GENERATING GEOGRAPHICAL DEPOSITION MAP")
+    print("generating geographical deposition map")
     print("="*70)
     
-    # Run simulation
-    sim = FalloutSimulation(
-        YIELD_KT, 
-        ORIGIN_LAT, 
-        ORIGIN_LON, 
-        num_particles=2000,
-        rain_mmph=0.0
-    )
-    sim.run(snapshot_interval=5)
+    lats = particle_manager.lats
+    lons = particle_manager.lons
+    active = particle_manager.active
+    activity = particle_manager.activity
     
-    # Get deposited particles
-    deposited_mask = ~sim.particles.active
-    deposited_lats = sim.particles.lats[deposited_mask]
-    deposited_lons = sim.particles.lons[deposited_mask]
-    deposited_activity = sim.particles.activity[deposited_mask]
+    deposited_mask = ~active
+    deposited_lats = lats[deposited_mask]
+    deposited_lons = lons[deposited_mask]
+    deposited_activity = activity[deposited_mask]
     
-    print(f"\n📊 Total deposited particles: {len(deposited_lats)}")
+    airborne_lats = lats[active]
+    airborne_lons = lons[active]
     
-    # Determine map extent - ZOOMED IN ON UK/EUROPE
-    # Center on London with a square aspect ratio
-    center_lat = ORIGIN_LAT
-    center_lon = ORIGIN_LON
+    print(f"\ntotal particles: {len(lats)}")
+    print(f"deposited: {len(deposited_lats)}")
+    print(f"airborne: {len(airborne_lats)}")
     
-    # Square extent: ±15 degrees in both directions (~1650 km)
-    extent_deg = 15.0
+    # dynamic extent calculation
+    all_lats = np.concatenate([deposited_lats, airborne_lats, [origin_lat]])
+    all_lons = np.concatenate([deposited_lons, airborne_lons, [origin_lon]])
     
-    lat_min = center_lat - extent_deg
-    lat_max = center_lat + extent_deg
-    lon_min = center_lon - extent_deg
-    lon_max = center_lon + extent_deg
+    lat_min, lat_max = np.min(all_lats), np.max(all_lats)
+    lon_min, lon_max = np.min(all_lons), np.max(all_lons)
     
-    print(f"📍 Map extent:")
-    print(f"   Latitude: {lat_min:.2f}° to {lat_max:.2f}°")
-    print(f"   Longitude: {lon_min:.2f}° to {lon_max:.2f}°")
+    lat_buffer = max((lat_max - lat_min) * 0.15, 0.5)
+    lon_buffer = max((lon_max - lon_min) * 0.15, 0.5)
     
-    # Create figure with cartopy (square aspect ratio)
-    fig = plt.figure(figsize=(14, 14))
+    lat_min -= lat_buffer
+    lat_max += lat_buffer
+    lon_min -= lon_buffer
+    lon_max += lon_buffer
     
-    # Use PlateCarree projection for simplicity
-    ax = plt.axes(projection=ccrs.PlateCarree())
+    print(f"\nmap extent:")
+    print(f"latitude: {lat_min:.2f} to {lat_max:.2f}")
+    print(f"longitude: {lon_min:.2f} to {lon_max:.2f}")
     
-    # Set extent
+    # create figure with dark theme
+    plt.style.use('dark_background')
+    fig = plt.figure(figsize=(14, 12), facecolor=COLORS['background'])
+    ax = plt.axes(projection=ccrs.PlateCarree(), facecolor=COLORS['background'])
+    fig.patch.set_facecolor(COLORS['background'])
+    
     ax.set_extent([lon_min, lon_max, lat_min, lat_max], crs=ccrs.PlateCarree())
     
-    # Add map features
-    ax.add_feature(cfeature.LAND, facecolor='lightgray', alpha=0.3)
-    ax.add_feature(cfeature.OCEAN, facecolor='lightblue', alpha=0.3)
-    ax.add_feature(cfeature.COASTLINE, linewidth=0.5, edgecolor='black')
-    ax.add_feature(cfeature.BORDERS, linewidth=0.5, edgecolor='gray', linestyle='--')
-    ax.add_feature(cfeature.RIVERS, linewidth=0.3, edgecolor='blue', alpha=0.5)
-    ax.add_feature(cfeature.LAKES, facecolor='lightblue', alpha=0.5)
+    # map features
+    res = '10m' if (lat_max - lat_min) < 10 else '50m'
     
-    # Add gridlines
-    gl = ax.gridlines(draw_labels=True, linewidth=0.5, color='gray', alpha=0.5, linestyle='--')
+    ax.add_feature(cfeature.OCEAN.with_scale(res), facecolor=COLORS['ocean'])
+    ax.add_feature(cfeature.LAND.with_scale(res), facecolor=COLORS['land'])
+    ax.add_feature(cfeature.COASTLINE.with_scale(res), linewidth=0.6, edgecolor=COLORS['coastline'])
+    ax.add_feature(cfeature.BORDERS.with_scale(res), linewidth=0.3, edgecolor=COLORS['borders'], linestyle='-')
+    
+    if res == '10m':
+        ax.add_feature(cfeature.LAKES.with_scale(res), facecolor=COLORS['ocean'], edgecolor=COLORS['coastline'], linewidth=0.3)
+    
+    gl = ax.gridlines(draw_labels=True, linewidth=0.3, color=COLORS['grid'], alpha=0.5, linestyle='-')
     gl.top_labels = False
     gl.right_labels = False
+    gl.xlabel_style = {'size': 10, 'color': COLORS['text_secondary']}
+    gl.ylabel_style = {'size': 10, 'color': COLORS['text_secondary']}
     
-    # Create density heatmap using 2D histogram
-    n_bins = 100
-    lon_edges = np.linspace(lon_min, lon_max, n_bins)
-    lat_edges = np.linspace(lat_min, lat_max, n_bins)
+    # plot deposition (heatmap)
+    deposition_cmap = create_deposition_cmap()
     
-    # Weight by activity
-    H, lon_edges, lat_edges = np.histogram2d(
-        deposited_lons, 
-        deposited_lats, 
-        bins=[lon_edges, lat_edges],
-        weights=deposited_activity
-    )
-    
-    # Mask zero values
-    H = np.ma.masked_where(H == 0, H)
-    
-    # Plot heatmap
-    lon_centers = (lon_edges[:-1] + lon_edges[1:]) / 2
-    lat_centers = (lat_edges[:-1] + lat_edges[1:]) / 2
-    
-    contour = ax.contourf(
-        lon_centers, 
-        lat_centers, 
-        H.T,
-        levels=20,
-        cmap='YlOrRd',
-        alpha=0.7,
-        transform=ccrs.PlateCarree(),
-        norm=LogNorm(vmin=H[H>0].min(), vmax=H.max())
-    )
-    
-    # Add colorbar
-    cbar = plt.colorbar(contour, ax=ax, orientation='vertical', pad=0.05, shrink=0.8)
-    cbar.set_label('Relative Radioactivity (Arbitrary Units)', fontsize=12, fontweight='bold')
-    
-    # Plot individual particles as scatter (sample for visibility)
-    sample_rate = max(1, len(deposited_lats) // 500)
+    if len(deposited_lats) > 10:
+        n_bins = 80
+        lon_edges = np.linspace(lon_min, lon_max, n_bins)
+        lat_edges = np.linspace(lat_min, lat_max, n_bins)
+        
+        h, lon_edges, lat_edges = np.histogram2d(
+            deposited_lons, 
+            deposited_lats, 
+            bins=[lon_edges, lat_edges],
+            weights=deposited_activity
+        )
+        
+        h = np.ma.masked_where(h == 0, h)
+        
+        lon_centers = (lon_edges[:-1] + lon_edges[1:]) / 2
+        lat_centers = (lat_edges[:-1] + lat_edges[1:]) / 2
+        
+        if h.max() > 0:
+            contour = ax.contourf(
+                lon_centers, 
+                lat_centers, 
+                h.T,
+                levels=25,
+                cmap=deposition_cmap,
+                alpha=0.85,
+                transform=ccrs.PlateCarree(),
+                norm=LogNorm(vmin=max(h[h>0].min(), 1), vmax=h.max())
+            )
+            
+            cbar = plt.colorbar(contour, ax=ax, orientation='vertical', pad=0.02, shrink=0.7)
+            cbar.set_label('deposition intensity (bq)', fontsize=11, color=COLORS['text'], labelpad=10)
+            cbar.ax.yaxis.set_tick_params(color=COLORS['text_secondary'])
+            cbar.outline.set_edgecolor(COLORS['coastline'])
+            plt.setp(plt.getp(cbar.ax.axes, 'yticklabels'), color=COLORS['text_secondary'])
+
+    # plot particles
+    if len(deposited_lats) > 0:
+        sample_rate = max(1, len(deposited_lats) // 3000)
+        ax.scatter(
+            deposited_lons[::sample_rate],
+            deposited_lats[::sample_rate],
+            c=COLORS['deposited'],
+            s=1.5,
+            alpha=0.25,
+            transform=ccrs.PlateCarree(),
+            label='deposited',
+            zorder=2,
+            edgecolors='none'
+        )
+        
+    if len(airborne_lats) > 0:
+        sample_rate = max(1, len(airborne_lats) // 2000)
+        ax.scatter(
+            airborne_lons[::sample_rate],
+            airborne_lats[::sample_rate],
+            c=COLORS['airborne'],
+            s=4,
+            alpha=0.6,
+            transform=ccrs.PlateCarree(),
+            label='airborne',
+            zorder=3,
+            edgecolors='none'
+        )
+
+    # ground zero marker
     ax.scatter(
-        deposited_lons[::sample_rate],
-        deposited_lats[::sample_rate],
-        c='darkred',
-        s=5,
-        alpha=0.4,
+        origin_lon, origin_lat,
+        c=COLORS['ground_zero'],
+        s=400,
+        alpha=0.15,
         transform=ccrs.PlateCarree(),
-        label='Particle Deposition Points',
+        zorder=9,
         edgecolors='none'
     )
-    
-    # Mark explosion origin
     ax.scatter(
-        ORIGIN_LON,
-        ORIGIN_LAT,
-        c='yellow',
-        s=500,
-        marker='*',
-        edgecolors='black',
-        linewidths=2,
+        origin_lon, origin_lat,
+        c=COLORS['ground_zero'],
+        s=80,
+        marker='o',
+        edgecolors=COLORS['background'],
+        linewidths=1.5,
         transform=ccrs.PlateCarree(),
-        label='Explosion Origin (London)',
-        zorder=1000
+        label='ground zero',
+        zorder=10
+    )
+
+    # title & legend
+    if yield_kt >= 1000:
+        yield_str = f"{yield_kt/1000:.1f} mt"
+    else:
+        yield_str = f"{yield_kt} kt"
+    
+    plt.title(
+        f"nuclear fallout simulation — {yield_str}\n"
+        f"origin: {origin_lat:.4f}n, {origin_lon:.4f}e",
+        fontsize=16, 
+        fontweight='bold', 
+        color=COLORS['text'],
+        pad=20,
+        fontfamily='sans-serif'
     )
     
-    # Add wind arrow (approximate direction at surface)
-    wind_u, wind_v, _ = sim.wind.get_wind_at(
-        np.array([ORIGIN_LAT]), 
-        np.array([ORIGIN_LON]), 
-        np.array([100.0]),
-        0.0
-    )
-    wind_speed = np.sqrt(wind_u[0]**2 + wind_v[0]**2)
-    
-    # Scale arrow for visibility (1 degree per 10 m/s of wind)
-    arrow_scale = 5.0
-    ax.arrow(
-        ORIGIN_LON, 
-        ORIGIN_LAT,
-        wind_u[0] * arrow_scale / 111.0,  # Convert m/s to degrees
-        wind_v[0] * arrow_scale / 111.0,
-        head_width=1.0,
-        head_length=1.5,
-        fc='blue',
-        ec='darkblue',
-        linewidth=2,
-        transform=ccrs.PlateCarree(),
-        zorder=999,
-        alpha=0.8
-    )
-    
-    # Add text for wind
-    ax.text(
-        0.02, 0.98,
-        f'Wind: {wind_speed:.1f} m/s\n({wind_u[0]:.1f} m/s E, {wind_v[0]:.1f} m/s N)',
-        transform=ax.transAxes,
+    legend = ax.legend(
+        loc='upper right', 
+        framealpha=0.9,
+        facecolor=COLORS['land'],
+        edgecolor=COLORS['coastline'],
         fontsize=10,
-        verticalalignment='top',
-        bbox=dict(boxstyle='round', facecolor='white', alpha=0.8)
+        labelcolor=COLORS['text']
     )
+    legend.get_frame().set_linewidth(0.5)
     
-    ax.set_title(
-        f'Nuclear Fallout Deposition Map\n'
-        f'Yield: {YIELD_KT/1000:.0f} Mt | Origin: London ({ORIGIN_LAT:.2f}°, {ORIGIN_LON:.2f}°)',
-        fontsize=14,
-        fontweight='bold',
-        pad=20
-    )
-    
-    ax.legend(loc='upper right', fontsize=10, framealpha=0.9)
-    
-    # Save
+    # save
     output_dir = "simulation_results"
     os.makedirs(output_dir, exist_ok=True)
     timestamp = time.strftime("%Y%m%d_%H%M%S")
-    filename = os.path.join(output_dir, f"d_{timestamp}_04_geographical_map.png")
+    filename = os.path.join(output_dir, f"fallout_{timestamp}.png")
     
-    plt.tight_layout()
-    plt.savefig(filename, dpi=300, bbox_inches='tight')
-    print(f"\n✅ Geographical map saved to {filename}\n")
+    plt.savefig(
+        filename, 
+        dpi=200, 
+        bbox_inches='tight',
+        facecolor=COLORS['background'],
+        edgecolor='none',
+        pad_inches=0.3
+    )
+    print(f"\nmap saved to {filename}\n")
     plt.close()
+    
+    plt.style.use('default')
     
     return filename
 
-if __name__ == "__main__":
-    plot_deposition_map()
 
+if __name__ == "__main__":
+    print("this module is intended to be imported.")
