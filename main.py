@@ -128,7 +128,7 @@ def main():
         YIELD_KT, 
         ORIGIN_LAT, 
         ORIGIN_LON, 
-        num_particles=2000,
+        num_particles=5000,
         rain_mmph=rain_val,
         wind_model=wind_model
     )
@@ -171,8 +171,8 @@ def main():
     # Plot 4: Deposition Map
     mapper.plot_deposition(sim.particles, filename=f_deposition)
     
-    # Plot 5: Trajectories on UK Map
-    mapper.plot_trajectories_on_map(sim.particle_snapshots, filename=f_map)
+    # Plot 5: Trajectories (Plain Lat/Lon)
+    mapper.plot_trajectories_plain(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, filename=f_map)
 
 if __name__ == "__main__":
     main()

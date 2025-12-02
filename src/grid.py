@@ -488,7 +488,7 @@ class GridMapper:
         print(f"3D time evolution plot saved to {filename}\n")
         plt.close()
 
-    def plot_trajectories_on_map(self, snapshots, filename="trajectories_map.png"):
+    def plot_trajectories_on_map(self, snapshots, origin_lat, origin_lon, filename="trajectories_map.png"):
         """
         Plots particle trajectories over a map of the UK using Cartopy.
         """
@@ -546,20 +546,139 @@ class GridMapper:
                 trajectories_lats[idx].append(lats[idx])
                 trajectories_lons[idx].append(lons[idx])
 
-        # Plot lines
+        # Plot lines and end points
+        # We want to distinguish deposited vs airborne in the legend
+        # We'll plot them separately to create legend handles
+        
+        # Identify status of sampled particles at the end
+        last_snap = snapshots[-1]
+        active_final = last_snap['active']
+        
+        # Lists to store handles for legend
+        plotted_airborne = False
+        plotted_deposited = False
+        
         for idx in sample_indices:
             lat_path = trajectories_lats[idx]
             lon_path = trajectories_lons[idx]
+            is_active = active_final[idx]
             
+            # Trajectory line (same color for all to avoid clutter, or maybe faint blue)
             ax.plot(lon_path, lat_path, transform=ccrs.PlateCarree(), 
-                    color='blue', alpha=0.3, linewidth=1)
+                    color='blue', alpha=0.2, linewidth=1)
             
-            # Plot end point
-            ax.scatter(lon_path[-1], lat_path[-1], transform=ccrs.PlateCarree(),
-                       color='red', s=10, marker='x', alpha=0.5)
+            # End point
+            if is_active:
+                if not plotted_airborne:
+                    label = "Airborne"
+                    plotted_airborne = True
+                else:
+                    label = None
+                    
+                ax.scatter(lon_path[-1], lat_path[-1], transform=ccrs.PlateCarree(),
+                           color='blue', s=20, marker='o', alpha=0.8, label=label, zorder=5)
+            else:
+                if not plotted_deposited:
+                    label = "Deposited"
+                    plotted_deposited = True
+                else:
+                    label = None
+                    
+                ax.scatter(lon_path[-1], lat_path[-1], transform=ccrs.PlateCarree(),
+                           color='red', s=20, marker='x', alpha=0.8, label=label, zorder=5)
+
+        # Mark Explosion Origin
+        ax.scatter(origin_lon, origin_lat, transform=ccrs.PlateCarree(),
+                   color='yellow', s=300, marker='*', edgecolors='black', linewidth=2,
+                   label='Explosion Origin', zorder=10)
 
         ax.set_title(f"Particle Trajectories over UK\nGenerated: {timestamp}", fontsize=14)
+        ax.legend(loc='upper left')
         
         plt.savefig(filename, dpi=150, bbox_inches='tight')
         print(f"Map saved to {filename}")
+        plt.close()
+
+    def plot_trajectories_plain(self, snapshots, origin_lat, origin_lon, filename="trajectories_plain.png"):
+        """
+        Plots particle trajectories on a plain Lat/Lon grid (no map overlay).
+        Scales automatically to the data extent.
+        """
+        if len(snapshots) == 0:
+            print("No snapshots available for plot.")
+            return
+
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(f"Generating plain trajectory plot: {filename}")
+
+        plt.figure(figsize=(10, 10))
+        ax = plt.gca()
+
+        # Get number of particles from first snapshot
+        num_particles = len(snapshots[0]['lats'])
+        
+        # Sample particles (e.g., 100 random particles)
+        sample_indices = np.linspace(0, num_particles-1, min(100, num_particles), dtype=int)
+        
+        # Collect trajectories
+        trajectories_lats = {idx: [] for idx in sample_indices}
+        trajectories_lons = {idx: [] for idx in sample_indices}
+        
+        for snap in snapshots:
+            lats = snap['lats']
+            lons = snap['lons']
+            
+            for idx in sample_indices:
+                trajectories_lats[idx].append(lats[idx])
+                trajectories_lons[idx].append(lons[idx])
+
+        # Identify status of sampled particles at the end
+        last_snap = snapshots[-1]
+        active_final = last_snap['active']
+        
+        # Lists to store handles for legend
+        plotted_airborne = False
+        plotted_deposited = False
+        
+        for idx in sample_indices:
+            lat_path = trajectories_lats[idx]
+            lon_path = trajectories_lons[idx]
+            is_active = active_final[idx]
+            
+            # Trajectory line
+            ax.plot(lon_path, lat_path, color='blue', alpha=0.2, linewidth=1)
+            
+            # End point
+            if is_active:
+                if not plotted_airborne:
+                    label = "Airborne"
+                    plotted_airborne = True
+                else:
+                    label = None
+                    
+                ax.scatter(lon_path[-1], lat_path[-1], color='blue', s=20, marker='o', alpha=0.8, label=label, zorder=5)
+            else:
+                if not plotted_deposited:
+                    label = "Deposited"
+                    plotted_deposited = True
+                else:
+                    label = None
+                    
+                ax.scatter(lon_path[-1], lat_path[-1], color='red', s=20, marker='x', alpha=0.8, label=label, zorder=5)
+
+        # Mark Explosion Origin
+        ax.scatter(origin_lon, origin_lat, color='yellow', s=300, marker='*', edgecolors='black', linewidth=2,
+                   label='Explosion Origin', zorder=10)
+
+        ax.set_title(f"Particle Trajectories (Lat/Lon)\nGenerated: {timestamp}", fontsize=14)
+        ax.set_xlabel("Longitude")
+        ax.set_ylabel("Latitude")
+        ax.legend(loc='best')
+        ax.grid(True, alpha=0.3)
+        
+        # Ensure aspect ratio is reasonable (approx equal for small areas)
+        ax.axis('equal')
+        
+        plt.savefig(filename, dpi=150, bbox_inches='tight')
+        print(f"Plot saved to {filename}")
         plt.close()

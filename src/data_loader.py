@@ -55,8 +55,8 @@ def fetch_gfs_data():
             
             try:
                 print(f"Trying {url}...")
-                # Open dataset with xarray
-                ds = xr.open_dataset(url, use_cftime=True)
+                # Open dataset with xarray, explicitly using netcdf4 engine for OPeNDAP
+                ds = xr.open_dataset(url, use_cftime=True, engine='netcdf4')
                 dataset = ds
                 print(f"Successfully opened GFS run: {date_str} {cycle_str}")
                 break
