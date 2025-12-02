@@ -208,3 +208,4 @@ __marimo__/
 
 # Simulation Results
 simulation_results/
+gfs_data/*.grib2
