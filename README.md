@@ -1,64 +1,83 @@
-# HYSPLIT-inspired Nuclear Fallout Simulation
+# nuclear fallout simulator
 
-## Overview
-This project models the transport and deposition of radioactive particles following a nuclear detonation. It employs a **Hybrid Lagrangian-Eulerian** approach:
-1.  **Lagrangian**: Tracks individual particles for trajectory (advection, diffusion, settling).
-2.  **Eulerian**: Aggregates deposited particles onto a fixed grid for concentration mapping.
+lagrangian particle simulation of radioactive fallout dispersion following a nuclear detonation.
 
-## Physics Model
+## overview
 
-### 1. Source Term (Mushroom Cloud)
-The cloud is modeled as a stabilized cylinder.
-- **Cloud Top Height ($H_{top}$)**: $20,000 \cdot Y^{0.2}$ (meters), where $Y$ is yield in kilotons.
-- **Distribution**: Random uniform distribution within the cylinder radius and height.
+models the transport and deposition of radioactive particles using:
+- **lagrangian tracking:** individual particles with position, velocity, and activity
+- **real wind data:** 4d interpolation from open-meteo api
+- **stokes' law:** gravitational settling with cunningham slip and drag corrections
+- **wet deposition:** stochastic rain scavenging
 
-### 2. Transport (The Engine)
-Particles are updated every time step $\Delta t$.
-- **Advection**: Particles move with the wind vector $\vec{V}_{wind} = (u, v, w)$.
-- **Diffusion**: A random walk component simulates atmospheric turbulence.
-  $$x_{new} = x_{old} + (u + \text{noise}) \cdot \Delta t$$
-- **Gravitational Settling**: Particles fall at a constant velocity ($V_{settling} \approx 0.01$ m/s).
-  $$z_{new} = z_{old} + (w - V_{settling}) \cdot \Delta t$$
+## features
 
-### 3. Deposition
-When a particle's altitude $z \le 0$, it is considered "deposited" and its position is frozen.
+- toroidal mushroom cloud initialisation (glasstone & dolan scaling)
+- altitude-dependent air density and turbulent diffusion
+- radioactive decay (configurable half-life)
+- 2d/3d visualisation with cartopy support
 
-## System Design & Thought Process
+## file structure
 
-The system is designed to be modular and object-oriented to allow for future expansion (e.g., real weather data, complex microphysics).
-
-### Class Structure
-- **`Simulation`**: The central orchestrator. Manages the time loop and coordinates components.
-- **`ParticleManager`**: Handles the heavy lifting using `numpy`. Stores particle state (Lat, Lon, Alt) and applies physics equations vectorized for performance.
-- **`WindModel`**: Abstracted wind provider. Currently mocks constant wind, but designed to be swapped for an `xarray`/NOAA GFS reader later.
-- **`GridMapper`**: Handles the Eulerian part—converting particle positions into a 2D density heatmap.
-
-### File Structure
 ```
 .
-├── main.py              # Entry point
+├── main.py                    # entry point
+├── plot_geographical_map.py   # cartopy map generation
 ├── src/
-│   ├── config.py        # Physics constants
-│   ├── particles.py     # ParticleManager class
-│   ├── wind.py          # WindModel class
-│   ├── grid.py          # Visualization & Grid logic
-│   └── simulation.py    # Main Simulation class
-└── README.md
+│   ├── config.py              # physics constants
+│   ├── particles.py           # particle manager class
+│   ├── wind.py                # wind model (open-meteo api)
+│   ├── grid.py                # visualisation
+│   └── simulation.py          # main simulation orchestrator
+└── docs/
+    ├── MATHEMATICAL_MODELS.md # equations reference
+    ├── toroidal_physics.md    # cloud initialisation
+    ├── wet_deposition.md      # rain scavenging model
+    └── presentation.md        # project presentation notes
 ```
 
-## Usage
+## usage
 
-### Using Conda (Recommended)
-1.  Create the environment:
-    ```bash
-    conda create -n fallout_env python=3.11 numpy matplotlib -y
-    ```
-2.  Activate the environment:
-    ```bash
-    conda activate fallout_env
-    ```
-3.  Run the simulation:
-    ```bash
-    python main.py
-    ```
+```bash
+# create conda environment
+conda create -n fallout_env python=3.11 numpy matplotlib requests cartopy -y
 
+# activate
+conda activate fallout_env
+
+# run simulation
+python main.py
+
+# generate geographical map (requires cartopy)
+python plot_geographical_map.py
+```
+
+## configuration
+
+edit parameters in `main.py`:
+
+```python
+yield_kt = 50 * 10 ** 3  # yield in kilotons
+origin_lat = 51.5074     # explosion latitude
+origin_lon = -0.1278     # explosion longitude
+is_raining = False       # enable wet deposition
+rain_intensity = 5.0     # mm/hr
+```
+
+simulation constants in `src/config.py`:
+- `DT`: timestep (default 60 seconds)
+- `MAX_TIME_STEPS`: simulation duration (default 1440 = 24 hours)
+- `DECAY_CONSTANT_LAMBDA`: radioactive decay rate
+
+## outputs
+
+results saved to `simulation_results/`:
+- airborne particle count over time
+- 2d particle positions
+- 3d trajectory evolution
+- geographical deposition map
+
+## references
+
+- glasstone, s., & dolan, p. j. (1977). the effects of nuclear weapons.
+- seinfeld & pandis (2006). atmospheric chemistry and physics.
