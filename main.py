@@ -1,7 +1,42 @@
 import os
 import time
+import glob
 from src.simulation import FalloutSimulation
 from src.grid import GridMapper
+import plot_geographical_map
+
+
+def ensure_wind_data(data_dir="gfs_data", min_files=24):
+    """
+    check if gfs wind data exists, download if not.
+    """
+    grib_files = glob.glob(os.path.join(data_dir, "*.grib2"))
+
+    if len(grib_files) >= min_files:
+        print(f"found {len(grib_files)} gfs data files in {data_dir}/")
+        return True
+
+    print(f"insufficient gfs data ({len(grib_files)} files found, need {min_files})")
+    print(f"downloading wind data from noaa gfs...")
+
+    try:
+        from src.wind_downloader import download_gfs
+
+        download_gfs()
+
+        # verify download succeeded
+        grib_files = glob.glob(os.path.join(data_dir, "*.grib2"))
+        if len(grib_files) >= min_files:
+            print(f"download complete! {len(grib_files)} files available.")
+            return True
+        else:
+            print(f"download incomplete. only {len(grib_files)} files available.")
+            return False
+
+    except Exception as e:
+        print(f"failed to download gfs data: {e}")
+        return False
+
 
 def main():
     # Simulation Parameters
@@ -71,21 +106,16 @@ def main():
         use_real_wind=USE_REAL_WIND,
         use_real_rain=False  # No longer used - API removed
     )
-    
-    # 2. Run (save snapshots every 1 step to capture all intermediate states)
-    # Increase snapshot_interval to avoid too many snapshots for long runs (e.g. 5000 steps)
-    # Aim for ~100 snapshots total
-    snapshot_int = 5  
+
+    # 2. run
+    snapshot_int = 1
     sim.run(snapshot_interval=snapshot_int)
-    
-    # 3. Visualize
+
+    # 3. visualize
     mapper = GridMapper()
-    
-    # Generate dynamic filenames
     output_dir = "simulation_results"
     os.makedirs(output_dir, exist_ok=True)
-    
-    # Get current timestamp format: YYYYMMDD_HHMMSS
+
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     
     # Determine prefix: 'r' for rain, 'd' for dry, 'w' for wind

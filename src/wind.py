@@ -558,4 +558,3 @@ class WindModel:
             self.shear_coefficient = shear_coefficient
         if direction_rotation is not None:
             self.direction_rotation = direction_rotation
-

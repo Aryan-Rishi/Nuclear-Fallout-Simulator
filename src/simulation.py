@@ -42,11 +42,11 @@ class FalloutSimulation:
         self.particles.initialise_cloud(yield_kt, origin_lat, origin_lon, num_particles)
         self.time_elapsed = 0.0
         
-        # Track simulation history
+        # track simulation history
         self.time_history = []
         self.airborne_history = []
         
-        # Store particle snapshots for 3D time-lapse visualization
+        # store particle snapshots for 3d time-lapse visualization
         self.particle_snapshots = []
         
         # Deposition statistics tracking
@@ -72,22 +72,19 @@ class FalloutSimulation:
         else:
             print(f"Weather Condition: {', '.join(weather_conditions)}")
 
-    def run(self, snapshot_interval=5):
+    def run(self, snapshot_interval=5, max_steps=MAX_TIME_STEPS):
         """
-        Runs the main time loop.
-        
-        Args:
-            snapshot_interval: Save particle positions every N steps for 3D visualization
+        runs the main time loop.
         """
-        print("Starting Simulation...")
+        print("starting simulation...")
 
-        for step in range(MAX_TIME_STEPS):
-            # Track current state
+        for step in range(max_steps):
+            # track current state
             active_count = np.sum(self.particles.active)
             self.time_history.append(self.time_elapsed)
             self.airborne_history.append(active_count)
             
-            # Save snapshot for 3D time-lapse
+            # save snapshot for 3d time-lapse
             if step % snapshot_interval == 0:
                 snapshot = {
                     'step': step,
@@ -101,10 +98,10 @@ class FalloutSimulation:
                 }
                 self.particle_snapshots.append(snapshot)
             
-            # Check if all particles are deposited
+            # check if all particles are deposited
             if not np.any(self.particles.active):
-                print(f"All particles deposited at t={self.time_elapsed:.1f}s")
-                # Save final state as last snapshot
+                print(f"all particles deposited at t={self.time_elapsed:.1f}s")
+                # save final state as last snapshot
                 if len(self.particle_snapshots) == 0 or self.particle_snapshots[-1]['step'] != step:
                     snapshot = {
                         'step': step,
@@ -147,12 +144,11 @@ class FalloutSimulation:
                 self.deposition_stats['deposition_activity'].extend(
                     self.particles.activity[deposited_indices].tolist()
                 )
-            
             self.time_elapsed += DT
 
             if step % 10 == 0:
                 print(
-                    f"Step {step}: t={self.time_elapsed:.1f}s, Airborne={active_count}"
+                    f"step {step}: t={self.time_elapsed:.1f}s, airborne={active_count}"
                 )
 
         print("Simulation Complete.")

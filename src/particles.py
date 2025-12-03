@@ -22,35 +22,36 @@ from src.config import (
 
 class ParticleManager:
     """
-    Manages the Lagrangian particles: storage, initialisation, and physics updates.
+    manages the lagrangian particles: storage, initialisation, and physics updates.
     """
 
     def __init__(self):
         self.num_particles = 0
+        self.yield_kt = 0.0
 
-        # State arrays
+        # state arrays
         self.lats = np.array([])
         self.lons = np.array([])
         self.alts = np.array([])
 
-        # Velocity arrays (m/s)
+        # velocity arrays (m/s)
         self.vx = np.array([])
         self.vy = np.array([])
         self.vz = np.array([])
 
-        # Properties
-        self.diameters = np.array([])  # Particle diameters in meters
-        self.activity = np.array([])   # Radioactivity in Becquerels (Bq)
+        # properties
+        self.diameters = np.array([])
+        self.activity = np.array([])
 
-        # Status
+        # status
         self.active = np.array([], dtype=bool)
 
     def initialise_cloud(self, yield_kt, origin_lat, origin_lon, num_particles=1000):
         """
-        Initializes the mushroom cloud with REALISTIC toroidal (donut) structure.
-        Based on observed nuclear test data and scaling laws.
+        initialises the mushroom cloud with toroidal structure.
         """
         self.num_particles = num_particles
+        self.yield_kt = yield_kt
 
         # === 1. REALISTIC Cloud Dimensions ===
         # Based on observed nuclear test data:
@@ -85,39 +86,21 @@ class ParticleManager:
         print(f"  Torus major radius: {r_major/1000:.1f} km")
         print(f"  Torus minor radius: {r_minor/1000:.1f} km")
 
-        # === 2. TOROIDAL Distribution (Donut Shape) ===
-        # Particles concentrate in a torus around the mushroom cap
-        # Use toroidal coordinates (θ, φ) where:
-        #   θ = angle around the major circle (0 to 2π)
-        #   φ = angle around the minor circle (0 to 2π)
-        
-        theta_torus = np.random.uniform(0, 2 * np.pi, num_particles)  # Around the ring
-        phi_torus = np.random.uniform(0, 2 * np.pi, num_particles)    # Around the tube
-        
-        # Add some randomness to tube radius (particles aren't exactly on the surface)
-        # Most particles near the surface, some scattered inside
         u = np.random.uniform(0, 1, num_particles)
-        r_tube = r_minor * np.sqrt(u)  # Square root for uniform volume distribution
-        
-        # Convert toroidal coordinates to Cartesian
-        # x = (R + r*cos(φ)) * cos(θ)
-        # y = (R + r*cos(φ)) * sin(θ)
-        # z = r * sin(φ)
-        
+        r_tube = r_minor * np.sqrt(u)
+
         r_from_center = r_major + r_tube * np.cos(phi_torus)
         x_local = r_from_center * np.cos(theta_torus)
         y_local = r_from_center * np.sin(theta_torus)
         z_local = r_tube * np.sin(phi_torus)
-        
-        # Altitude: center the torus at the mid-height of the cap
+
         h_center = (h_cap + h_stem) / 2.0
         self.alts = h_center + z_local
-        
-        # Radial distance from origin (horizontal)
+
         r = np.sqrt(x_local**2 + y_local**2)
         theta = np.arctan2(y_local, x_local)
 
-        # 3. Lat/Lon Conversion
+        # 3. lat/lon conversion
         dx = r * np.cos(theta)
         dy = r * np.sin(theta)
         dlat = dy / 111000.0
@@ -126,44 +109,25 @@ class ParticleManager:
         self.lats = np.full(num_particles, origin_lat) + dlat
         self.lons = np.full(num_particles, origin_lon) + dlon
 
-        # 4. Particle Sizes (Log-Normal Distribution)
-        # Mean diameter ~100 microns (1e-4 m), Sigma ~0.6
-        # Most particles are coarse and will fall relatively quickly
+        # 4. particle sizes (log-normal)
         mean_log = np.log(1e-4)
         sigma_log = 0.6
         self.diameters = np.random.lognormal(mean_log, sigma_log, num_particles)
-        
-        # Clip to reasonable range (1 micron to 2mm)
         self.diameters = np.clip(self.diameters, 1e-6, 2e-3)
 
-        # 5. Initial Activity (Proportional to volume ~ d^3)
-        # Assume INITIAL_ACTIVITY_BQ is for a reference diameter of 100 microns
+        # 5. initial activity
         ref_diameter = 1e-4
-        vol_ratio = (self.diameters / ref_diameter)**3
+        vol_ratio = (self.diameters / ref_diameter) ** 3
         self.activity = INITIAL_ACTIVITY_BQ * vol_ratio
 
-        # === 5. REALISTIC Initial Velocities ===
-        # After the initial shockwave dissipates, particles have modest velocities
-        # Scale with yield: larger explosions have more momentum
-        # But NOT as extreme as before (253 m/s was absurd)
-        
-        # Horizontal velocity: scales as Y^(1/6) - much weaker
-        speed_radial = 15.0 * (yield_mt**(1.0/6.0))  # ~20-30 m/s for megaton range
-        
-        # Add toroidal circulation (vortex motion)
-        # Particles rotate around the torus tube
+        # 6. initial velocities
+        speed_radial = 15.0 * (yield_mt ** (1.0 / 6.0))
         speed_vortex = speed_radial * 0.5
-        v_circ_x = -speed_vortex * np.sin(phi_torus)  # Circulation velocity
-        
-        # Total horizontal velocity = radial expansion + vortex component
-        self.vx = (speed_radial * np.cos(theta) + 
-                   v_circ_x * np.cos(theta + np.pi/2))
-        self.vy = (speed_radial * np.sin(theta) + 
-                   v_circ_x * np.sin(theta + np.pi/2))
-        
-        # Vertical velocity is handled by Stokes' Law in update(), 
-        # but we can give an initial upward boost for the blast effect
-        self.vz = np.zeros(num_particles) 
+        v_circ_x = -speed_vortex * np.sin(phi_torus)
+
+        self.vx = speed_radial * np.cos(theta) + v_circ_x * np.cos(theta + np.pi / 2)
+        self.vy = speed_radial * np.sin(theta) + v_circ_x * np.sin(theta + np.pi / 2)
+        self.vz = np.zeros(num_particles)
 
         self.active = np.ones(num_particles, dtype=bool)
 
@@ -224,12 +188,10 @@ class ParticleManager:
             wind_model: WindModel instance (or None for no wind)
             current_time: Current simulation time in seconds
         """
-        
-        # === STEP -1: Radioactive Decay (Happens to ALL particles, active or deposited) ===
-        # A(t) = A(t-dt) * exp(-lambda * dt)
+        # radioactive decay
         decay_factor = np.exp(-DECAY_CONSTANT_LAMBDA * dt)
         self.activity *= decay_factor
-        
+
         if not np.any(self.active):
             return
 
@@ -297,9 +259,7 @@ class ParticleManager:
         # The initial blast momentum decays over time due to air resistance
         # Use exponential decay: v(t) = v0 * exp(-t/tau)
         
-        tau_decay = 1800.0  # Time constant for momentum decay (30 minutes)
         decay_factor = np.exp(-dt / tau_decay)
-        
         self.vx[active_indices] *= decay_factor
         self.vy[active_indices] *= decay_factor
 
@@ -395,19 +355,12 @@ class ParticleManager:
         u_total = self.vx[active_indices] + u_wind + turbulence_u
         v_total = self.vy[active_indices] + v_wind + turbulence_v
 
-        # === 4. Vertical Physics (Stokes' Drag with Atmospheric Correction) ===
-        # Use actual particle diameters and radii
+        # vertical physics (stokes' law)
         diams = self.diameters[active_indices]
         radii = diams / 2.0
         
-        # --- 4a. Altitude-Dependent Air Density ---
-        # Using barometric formula: rho(z) = rho_0 * exp(-z/H)
-        # Scale height H ≈ 8500 m for Earth's atmosphere
-        alts_active = self.alts[active_indices]
-        scale_height = 8500.0  # meters
+        scale_height = 8500.0
         rho_air = AIR_DENSITY * np.exp(-alts_active / scale_height)
-        
-        # Dynamic viscosity (approximately constant with altitude for our purposes)
         mu = DYNAMIC_VISCOSITY
         
         # --- 4b. Calculate Reynolds Number to Check Flow Regime ---
@@ -515,7 +468,7 @@ class ParticleManager:
         # Turbulent mixing reduces effective settling, keeping particles suspended longer
         w_total = -v_settling_effective + w_wind + turbulence_w  # Negative settling because downward
 
-        # === 5. Integration ===
+        # integration
         current_lats = self.lats[active_indices]
         dlat = (v_total * dt) / 111000.0
         dlon = (u_total * dt) / (111000.0 * np.cos(np.radians(current_lats)))
@@ -525,11 +478,11 @@ class ParticleManager:
         self.lons[active_indices] += dlon
         self.alts[active_indices] += dalt
 
-        # === 6. Deposition ===
+        # ground collision
         ground_hits = self.alts[active_indices] <= 0
         if np.any(ground_hits):
             hit_local = np.where(ground_hits)[0]
             hit_global = active_indices[hit_local]
-            
+
             self.active[hit_global] = False
             self.alts[hit_global] = 0.0
