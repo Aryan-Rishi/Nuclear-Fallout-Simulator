@@ -10,8 +10,16 @@ def main():
     ORIGIN_LON = -0.1278
     
     # Weather Settings
-    IS_RAINING = False  # Set to True to enable rain
-    RAIN_INTENSITY_MMPH = 5.0  # Heavy rain (mm/hr)
+    # Rain Modes: "none", "constant", "5mm", "10mm", "20mm", "30mm"
+    # All modes provide constant rain across the globe (same intensity everywhere below cloud base)
+    RAIN_MODE = "20mm"  # Options: "none", "constant", "5mm", "10mm", "20mm", "30mm"
+    RAIN_INTENSITY_MMPH = 0  # mm/hr (used only for "constant" mode)
+    
+    # Wind Settings
+    WIND_SPEED = 10.0  # m/s at surface (used if synthetic mode)
+    WIND_DIRECTION = 270.0  # degrees (0=N, 90=E, 180=S, 270=W) (used if synthetic mode)
+    WIND_MODE = "realtime"  # Options: "synthetic", "realtime", "constant", "none"
+    USE_REAL_WIND = True  # Set to True to use GFS wind data (requires gfs_data directory)
 
     print(f"\n{'='*60}")
     print(f"NUCLEAR FALLOUT SIMULATION")
@@ -19,30 +27,49 @@ def main():
     print(f"Yield: {YIELD_KT:,} kt ({YIELD_KT/1000:.1f} Mt)")
     print(f"Origin: ({ORIGIN_LAT}, {ORIGIN_LON})")
     
-    # Calculate expected cloud dimensions
-    h_top = 20000 * (YIELD_KT**0.2)
-    h_bottom = h_top * 0.6
-    r_max = 1000 * (YIELD_KT**0.3)
-    speed_radial = 50.0 * (YIELD_KT**0.15)
-    speed_vertical = 30.0 * (YIELD_KT**0.12)
+    # Calculate expected cloud dimensions (matching actual implementation)
+    # Based on Tsar Bomba observations: Height ~64 km, Top width ~100 km, Base width ~40 km
+    yield_mt = YIELD_KT / 1000.0
+    
+    # Height scaling: Calibrated to Tsar Bomba (64 km for 50 Mt)
+    h_cap = 12700 * (yield_mt**0.4)  # Cap/top height in meters
+    h_stem = h_cap * 0.3               # Stem height (bottom of cap) - ~30% of total
+    
+    # Width scaling: Calibrated to Tsar Bomba observations
+    width_top = 7870 * (yield_mt**0.65)  # Top width in meters
+    width_base = 3150 * (yield_mt**0.65)  # Base width in meters
+    
+    # Cloud radius (average of top and base)
+    r_cloud = (width_top + width_base) / 4.0  # Average radius
+    
+    # Initial velocities (matching actual implementation)
+    speed_radial = 15.0 * (yield_mt**(1.0/6.0))  # Horizontal velocity ~20-30 m/s for megaton range
+    speed_vertical = 0.0  # Initial vertical velocity is 0 (handled by Stokes' Law)
     
     print(f"\nExpected Cloud Dimensions:")
-    print(f"  Top altitude: {h_top/1000:.1f} km")
-    print(f"  Bottom altitude: {h_bottom/1000:.1f} km")
-    print(f"  Vertical range: {(h_top-h_bottom)/1000:.1f} km")
-    print(f"  Initial radius: {r_max/1000:.1f} km")
+    print(f"  Top altitude (cap): {h_cap/1000:.1f} km")
+    print(f"  Bottom altitude (stem): {h_stem/1000:.1f} km")
+    print(f"  Vertical range: {(h_cap-h_stem)/1000:.1f} km")
+    print(f"  Top width: {width_top/1000:.1f} km")
+    print(f"  Base width: {width_base/1000:.1f} km")
+    print(f"  Average cloud radius: {r_cloud/1000:.1f} km")
     print(f"  Initial horizontal velocity: {speed_radial:.1f} m/s")
-    print(f"  Initial vertical velocity: {speed_vertical:.1f} m/s")
+    print(f"  Initial vertical velocity: {speed_vertical:.1f} m/s (handled by Stokes' Law)")
     print(f"{'='*60}\n")
     
     # 1. Setup
-    rain_val = RAIN_INTENSITY_MMPH if IS_RAINING else 0.0
     sim = FalloutSimulation(
         YIELD_KT, 
         ORIGIN_LAT, 
         ORIGIN_LON, 
         num_particles=2000,
-        rain_mmph=rain_val
+        rain_mode=RAIN_MODE,
+        rain_intensity_mmph=RAIN_INTENSITY_MMPH,
+        wind_speed=WIND_SPEED,
+        wind_direction=WIND_DIRECTION,
+        wind_mode=WIND_MODE if not USE_REAL_WIND else "realtime",
+        use_real_wind=USE_REAL_WIND,
+        use_real_rain=False  # No longer used - API removed
     )
     
     # 2. Run (save snapshots every 1 step to capture all intermediate states)
@@ -61,13 +88,14 @@ def main():
     # Get current timestamp format: YYYYMMDD_HHMMSS
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     
-    # Determine prefix: 'r' for rain, 'd' for dry
-    prefix = "r" if IS_RAINING else "d"
+    # Determine prefix: 'r' for rain, 'd' for dry, 'w' for wind
+    prefix = "r" if RAIN_MODE != "none" else ("w" if WIND_MODE != "none" else "d")
     
     # Format: PREFIX_TIMESTAMP_INDEX_NAME.png
     f_airborne = os.path.join(output_dir, f"{prefix}_{timestamp}_01_airborne_over_time.png")
     f_positions = os.path.join(output_dir, f"{prefix}_{timestamp}_02_particle_positions.png")
     f_3d_time = os.path.join(output_dir, f"{prefix}_{timestamp}_03_3d_evolution.png")
+    f_world_map = os.path.join(output_dir, f"{prefix}_{timestamp}_04_world_map.png")
     
     # Plot 1: Airborne particles over time
     mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history, filename=f_airborne)
@@ -78,8 +106,22 @@ def main():
     # Plot 3: 3D time evolution showing particles falling over time
     mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, filename=f_3d_time)
     
-    # Plot 4: Deposition Map (DISABLED - map background fetching causes issues)
-    # mapper.plot_deposition(sim.particles, filename=f_deposition)
+    # Plot 4: Modern World Map with proper geographic projection
+    mapper.plot_world_map_deposition(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_world_map)
+    
+    # Plot 5: Time-lapse maps showing deposition progression
+    print("\nGenerating time-lapse deposition maps...")
+    mapper.plot_time_lapse_deposition(
+        sim.particle_snapshots, 
+        ORIGIN_LAT, 
+        ORIGIN_LON,
+        time_intervals_hours=[2, 6, 12, 24, 48],
+        output_dir=output_dir,
+        prefix=prefix
+    )
+    
+    # 4. Print Deposition Statistics
+    sim.print_deposition_statistics()
 
 if __name__ == "__main__":
     main()

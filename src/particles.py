@@ -10,6 +10,13 @@ from src.config import (
     SCAVENGING_EXPONENT_B,
     DECAY_CONSTANT_LAMBDA,
     INITIAL_ACTIVITY_BQ,
+    BLAST_TO_WIND_TRANSITION_TIME,
+    TURBULENCE_BASE_TROPOSPHERE,
+    TURBULENCE_BASE_STRATOSPHERE,
+    TURBULENCE_WIND_SCALING,
+    CROSS_WIND_ENHANCEMENT,
+    SPATIAL_WIND_VARIATION,
+    WIND_SPATIAL_SCALE,
 )
 
 
@@ -46,13 +53,24 @@ class ParticleManager:
         self.num_particles = num_particles
 
         # === 1. REALISTIC Cloud Dimensions ===
-        # Correct scaling law: h_cap ≈ 12.5 * Y^0.25 km (Y in Mt)
+        # Based on observed nuclear test data:
+        # Tsar Bomba (50 Mt): Height ~64 km, Top width ~100 km, Base width ~40 km
+        # Scaling laws calibrated to match observed data
         yield_mt = yield_kt / 1000.0
-        h_cap = 12500 * (yield_mt**0.25)  # Cap/top height in meters
-        h_stem = h_cap * 0.4               # Stem height (bottom of cap)
         
-        # Cloud radius scales as Y^(1/3) - much smaller than before!
-        r_cloud = 3000 * (yield_mt**(1.0/3.0))  # Cloud radius in meters
+        # Height scaling: Calibrated to Tsar Bomba (64 km for 50 Mt)
+        # h = 12.7 * Y^0.4 km → 12.7 * 50^0.4 ≈ 64 km
+        h_cap = 12700 * (yield_mt**0.4)  # Cap/top height in meters
+        h_stem = h_cap * 0.3               # Stem height (bottom of cap) - ~30% of total
+        
+        # Width scaling: Calibrated to Tsar Bomba observations
+        # Top width: 7.87 * Y^0.65 km → 7.87 * 50^0.65 ≈ 100 km
+        # Base width: 3.15 * Y^0.65 km → 3.15 * 50^0.65 ≈ 40 km
+        width_top = 7870 * (yield_mt**0.65)  # Top width in meters
+        width_base = 3150 * (yield_mt**0.65)  # Base width in meters
+        
+        # Cloud radius (average of top and base)
+        r_cloud = (width_top + width_base) / 4.0  # Average radius
         
         # Toroid (ring) parameters
         r_major = r_cloud * 0.6  # Major radius of the torus (distance from center to tube center)
@@ -61,7 +79,9 @@ class ParticleManager:
         print(f"Initializing TOROIDAL Cloud:")
         print(f"  Cap height: {h_cap/1000:.1f} km")
         print(f"  Stem height: {h_stem/1000:.1f} km")
-        print(f"  Cloud radius: {r_cloud/1000:.1f} km")
+        print(f"  Top width: {width_top/1000:.1f} km")
+        print(f"  Base width: {width_base/1000:.1f} km")
+        print(f"  Cloud radius (avg): {r_cloud/1000:.1f} km")
         print(f"  Torus major radius: {r_major/1000:.1f} km")
         print(f"  Torus minor radius: {r_minor/1000:.1f} km")
 
@@ -147,15 +167,62 @@ class ParticleManager:
 
         self.active = np.ones(num_particles, dtype=bool)
 
-    def update(self, dt, wind_model, rain_mmph=0.0, current_time=0.0):
+    def _get_size_dependent_scavenging_coefficient(self, diameters):
+        """
+        Calculate particle-size-dependent scavenging coefficient A.
+        
+        Based on Seinfeld & Pandis (2016) "Atmospheric Chemistry and Physics", Ch. 18.
+        Collision efficiency increases with particle size.
+        
+        Args:
+            diameters: Array of particle diameters in meters
+        
+        Returns:
+            Array of scavenging coefficients A (s⁻¹ per (mm/hr)^B)
+        """
+        # Convert diameters to microns for easier handling
+        diameters_um = diameters * 1e6  # Convert m to μm
+        
+        # Size-dependent scavenging coefficients (Seinfeld & Pandis, 2016, Table 18.1)
+        # Base coefficient for 0.1-1 μm particles: 1e-4
+        # Very fine (< 0.1 μm): ~1e-5
+        # Fine (0.1-1 μm): ~1e-4
+        # Coarse (1-10 μm): ~5e-4 to 1e-3
+        # Very coarse (> 10 μm): ~1e-3 to 1e-2
+        
+        # Use piecewise linear interpolation in log space
+        # Reference points (diameter in μm, coefficient A)
+        ref_diameters_um = np.array([0.01, 0.1, 1.0, 10.0, 100.0])
+        ref_coefficients = np.array([5e-6, 1e-5, 1e-4, 5e-4, 1e-3])
+        
+        # Interpolate in log space for smoother transitions
+        log_diameters = np.log10(np.maximum(diameters_um, 0.01))  # Clamp minimum
+        log_ref_diameters = np.log10(ref_diameters_um)
+        log_ref_coeffs = np.log10(ref_coefficients)
+        
+        # Linear interpolation in log space
+        coefficients = np.power(10.0, np.interp(log_diameters, log_ref_diameters, log_ref_coeffs))
+        
+        # Clamp to reasonable range
+        coefficients = np.clip(coefficients, 1e-6, 1e-2)
+        
+        return coefficients
+    
+    def update(self, dt, rain_model=None, wind_model=None, current_time=0.0):
         """
         Main physics step using proper kinematics:
         1. Apply forces to update particle velocities
-        2. Add wind advection
-        3. Apply Wet Deposition (if raining)
+        2. Apply Wet Deposition (if raining) - NOW WITH SIZE-DEPENDENT SCAVENGING
+        3. Apply Wind Advection (if wind model provided)
         4. Update positions
         5. Check ground collision
         6. Apply Radioactive Decay
+        
+        Args:
+            dt: Time step in seconds
+            rain_model: RainModel instance (or None for no rain)
+            wind_model: WindModel instance (or None for no wind)
+            current_time: Current simulation time in seconds
         """
         
         # === STEP -1: Radioactive Decay (Happens to ALL particles, active or deposited) ===
@@ -168,53 +235,67 @@ class ParticleManager:
 
         active_indices = np.where(self.active)[0]
 
-        # === STEP 0: Wet Deposition (Scavenging) ===
-        if rain_mmph > 0:
-            # Calculate scavenging coefficient Lambda = A * I^B
-            scavenging_coeff = SCAVENGING_COEFFICIENT_A * (
-                rain_mmph**SCAVENGING_EXPONENT_B
+        # === STEP 0: Wet Deposition (Scavenging) - SIZE-DEPENDENT ===
+        if rain_model is not None and rain_model.mode != "none":
+            # Get rain intensity at particle locations (altitude-dependent)
+            active_lats = self.lats[active_indices]
+            active_lons = self.lons[active_indices]
+            active_alts = self.alts[active_indices]
+            active_diameters = self.diameters[active_indices]
+            
+            rain_intensities = rain_model.get_rain_intensity(
+                active_lats, active_lons, active_alts, current_time
             )
-            # Probability of being scavenged in time dt: P = 1 - exp(-Lambda * dt)
-            prob_scavenge = 1.0 - np.exp(-scavenging_coeff * dt)
+            
+            # Only process particles where rain > 0 (below cloud base)
+            raining_mask = rain_intensities > 0.0
+            
+            if np.any(raining_mask):
+                # Calculate SIZE-DEPENDENT scavenging coefficients
+                # Each particle gets its own coefficient based on diameter
+                size_dependent_A = self._get_size_dependent_scavenging_coefficient(
+                    active_diameters[raining_mask]
+                )
+                
+                # Calculate scavenging coefficient Lambda = A(d) * I^B for each particle
+                # Lambda has units s⁻¹
+                scavenging_coeffs = size_dependent_A * (
+                    rain_intensities[raining_mask]**SCAVENGING_EXPONENT_B
+                )
+                
+                # Probability of being scavenged in time dt: P = 1 - exp(-Lambda * dt)
+                prob_scavenge = 1.0 - np.exp(-scavenging_coeffs * dt)
+                
+                # Random roll for each particle in rain
+                random_rolls = np.random.uniform(0, 1, len(prob_scavenge))
+                scavenged_local_mask = random_rolls < prob_scavenge
+                
+                # Map back to active_indices
+                scavenged_in_rain = np.zeros(len(active_indices), dtype=bool)
+                rain_indices = np.where(raining_mask)[0]
+                scavenged_in_rain[rain_indices[scavenged_local_mask]] = True
+                
+                if np.any(scavenged_in_rain):
+                    # Indices within active_indices that get scavenged
+                    scavenged_global_indices = active_indices[scavenged_in_rain]
+                    
+                    # Mark as deposited immediately
+                    self.active[scavenged_global_indices] = False
+                    self.alts[scavenged_global_indices] = 0.0
+                    self.vx[scavenged_global_indices] = 0.0
+                    self.vy[scavenged_global_indices] = 0.0
+                    self.vz[scavenged_global_indices] = 0.0
+                    
+                    # Remove scavenged particles from active_indices for subsequent physics steps
+                    active_indices = active_indices[~scavenged_in_rain]
+                    
+                    # If no particles left active after scavenging, return early
+                    if len(active_indices) == 0:
+                        return
 
-            # Random roll for each active particle
-            random_rolls = np.random.uniform(0, 1, len(active_indices))
-            scavenged_local_mask = random_rolls < prob_scavenge
-
-            if np.any(scavenged_local_mask):
-                # Indices within active_indices that get scavenged
-                scavenged_global_indices = active_indices[scavenged_local_mask]
-
-                # Mark as deposited immediately
-                self.active[scavenged_global_indices] = False
-                self.alts[scavenged_global_indices] = 0.0
-                self.vx[scavenged_global_indices] = 0.0
-                self.vy[scavenged_global_indices] = 0.0
-                self.vz[scavenged_global_indices] = 0.0
-
-                # Remove scavenged particles from active_indices for subsequent physics steps
-                # to avoid moving them after they've been deposited in this step
-                active_indices = active_indices[~scavenged_local_mask]
-
-                # If no particles left active after scavenging, return early
-                if len(active_indices) == 0:
-                    return
-
-        # === STEP 1: Apply Forces to Particle Velocities (Kinematics) ===
-
-        # === 2. Get Wind ===
-        u_wind, v_wind, w_wind = wind_model.get_wind_at(
-            self.lats[active_indices],
-            self.lons[active_indices],
-            self.alts[active_indices],
-            current_time
-        )
-
-        # === 3. Horizontal Physics (Momentum Decay → Wind Advection) ===
-        # The initial blast momentum decays RAPIDLY (within 1-2 hours)
-        # After that, particles are purely advected by wind
+        # === STEP 1: Horizontal Physics (Blast Momentum Decay) ===
+        # The initial blast momentum decays over time due to air resistance
         # Use exponential decay: v(t) = v0 * exp(-t/tau)
-        # For tau = 1800s (30 min): after 1 hour, momentum is 13% of initial
         
         tau_decay = 1800.0  # Time constant for momentum decay (30 minutes)
         decay_factor = np.exp(-dt / tau_decay)
@@ -222,58 +303,97 @@ class ParticleManager:
         self.vx[active_indices] *= decay_factor
         self.vy[active_indices] *= decay_factor
 
-        # === STEP 3: Turbulent Diffusion (Random Walk) ===
-        # Turbulence adds small-scale randomness but should NOT dominate transport
-        # For fallout modeling, we want modest dispersion around the wind trajectory
-        
+        # === STEP 2: Wind Advection (Get wind vectors first for turbulence calculation) ===
+        # Get altitude array first (needed for wind and turbulence)
         alts_active = self.alts[active_indices]
+        
+        # Get wind vectors for active particles (altitude-dependent)
+        u_wind = np.zeros(len(active_indices))
+        v_wind = np.zeros(len(active_indices))
+        w_wind = np.zeros(len(active_indices))
+        
+        if wind_model is not None:
+            current_lats = self.lats[active_indices]
+            current_lons = self.lons[active_indices]
+            # Pass particle indices to ensure each particle gets unique wind variation
+            # This is critical for particles starting close together (e.g., in toroidal cloud)
+            # active_indices is already a numpy array, so we can pass it directly
+            u_wind, v_wind, w_wind = wind_model.get_wind_at(
+                current_lats, current_lons, alts_active, current_time, active_indices
+            )
+        
+        # === STEP 3: Enhanced Turbulent Diffusion with Cross-Wind Enhancement ===
+        # Realistic turbulence model that creates elliptical plume patterns
+        # Turbulence scales with wind speed and is stronger cross-wind
+        
+        # Calculate wind speed for turbulence scaling
         wind_speed = np.sqrt(u_wind**2 + v_wind**2)
+        # Avoid division by zero - use small epsilon for zero wind
+        wind_speed = np.maximum(wind_speed, 0.1)
         
         # Initialize turbulence arrays
-        sigma_h = np.zeros(len(active_indices))  # Horizontal turbulence std dev
-        sigma_v = np.zeros(len(active_indices))  # Vertical turbulence std dev
+        sigma_along = np.zeros(len(active_indices))  # Along-wind turbulence
+        sigma_cross = np.zeros(len(active_indices))  # Cross-wind turbulence (stronger)
+        sigma_v = np.zeros(len(active_indices))  # Vertical turbulence
         
         # --- STRATOSPHERE (> 10 km) ---
-        # Strong horizontal dispersion but should still be << wind speed
-        # Typical: 10-20% of wind speed for realistic spread
+        # Stable layers, minimal mixing
         strat_mask = alts_active > 10000
         if np.any(strat_mask):
-            # Base + wind-dependent component
-            sigma_h[strat_mask] = 0.5 + 0.1 * wind_speed[strat_mask]  # Reduced from 0.3 to 0.1
-            
-            # Vertical mixing is SUPPRESSED in stratosphere (stable layers)
-            sigma_v[strat_mask] = 0.1  # Very weak vertical mixing
+            base_turb = TURBULENCE_BASE_STRATOSPHERE
+            # Turbulence scales with wind speed
+            sigma_along[strat_mask] = base_turb + TURBULENCE_WIND_SCALING * wind_speed[strat_mask]
+            sigma_cross[strat_mask] = sigma_along[strat_mask] * CROSS_WIND_ENHANCEMENT
+            sigma_v[strat_mask] = base_turb * 0.3  # Weak vertical mixing
         
         # --- TROPOSPHERE (< 10 km) ---
-        # More mixing due to convection, but still modest
+        # More mixing due to convection, stronger near surface
         trop_mask = alts_active <= 10000
         if np.any(trop_mask):
-            sigma_h[trop_mask] = 0.8 + 0.08 * wind_speed[trop_mask]  # ~10% of wind
-            sigma_v[trop_mask] = 0.3  # Weak vertical mixing
+            # Base turbulence increases near surface (boundary layer mixing)
+            # Altitude-dependent: stronger turbulence at lower altitudes
+            alt_factor = 1.0 + (2000.0 - np.minimum(alts_active[trop_mask], 2000.0)) / 2000.0
+            base_turb = TURBULENCE_BASE_TROPOSPHERE * alt_factor
+            
+            # Turbulence scales with wind speed
+            sigma_along[trop_mask] = base_turb + TURBULENCE_WIND_SCALING * wind_speed[trop_mask]
+            sigma_cross[trop_mask] = sigma_along[trop_mask] * CROSS_WIND_ENHANCEMENT
+            sigma_v[trop_mask] = base_turb * 0.4  # Moderate vertical mixing
         
-        # Generate random turbulent velocities
-        turbulence_u = np.random.normal(0, sigma_h, len(active_indices))
-        turbulence_v = np.random.normal(0, sigma_h, len(active_indices))
+        # Calculate wind direction for cross-wind decomposition
+        # Wind direction (where wind comes FROM, meteorological convention)
+        # Handle zero wind case
+        u_wind_safe = np.where(wind_speed > 0.1, u_wind, 0.0)
+        v_wind_safe = np.where(wind_speed > 0.1, v_wind, 1.0)  # Default to north if no wind
+        wind_dir = np.arctan2(-u_wind_safe, -v_wind_safe)  # Angle in radians
+        
+        # Generate turbulent velocities in along-wind and cross-wind directions
+        turbulence_along = np.random.normal(0, sigma_along, len(active_indices))
+        turbulence_cross = np.random.normal(0, sigma_cross, len(active_indices))
         turbulence_w = np.random.normal(0, sigma_v, len(active_indices))
-
-        # === STEP 4: Combine Blast Momentum + Wind Advection ===
-        # CRITICAL: Don't simply add them!
-        # Instead, the particle velocity should TRANSITION from blast to wind
-        # Use a weighted blend based on how much momentum has decayed
         
-        # Current blast velocity
-        v_blast_x = self.vx[active_indices]
-        v_blast_y = self.vy[active_indices]
+        # Rotate turbulence from along/cross-wind to u/v components
+        # Along-wind: parallel to wind direction
+        # Cross-wind: perpendicular to wind direction
+        turbulence_u = (turbulence_along * np.sin(wind_dir) + 
+                        turbulence_cross * np.cos(wind_dir))
+        turbulence_v = (turbulence_along * np.cos(wind_dir) - 
+                       turbulence_cross * np.sin(wind_dir))
         
-        # Calculate blend weight: early time = blast-dominated, late time = wind-dominated
-        # After 3*tau (~90 min), blast contribution is < 5%
-        time_elapsed_hrs = current_time / 3600.0
-        blast_weight = np.exp(-time_elapsed_hrs / 0.5)  # Decay with 30-min time constant
-        wind_weight = 1.0 - blast_weight
+        # === STEP 4: Blast-to-Wind Transition ===
+        # NOTE: Spatial wind variation is already applied in real_wind_data.py (with proper randomness)
+        # Removing redundant deterministic spatial variation that was causing straight-line patterns
+        # The wind_model.get_wind_at() already returns wind with proper spatial variation and randomness
         
-        # Blended velocity (smooth transition from blast to wind)
-        u_total = blast_weight * v_blast_x + wind_weight * u_wind + turbulence_u
-        v_total = blast_weight * v_blast_y + wind_weight * v_wind + turbulence_v
+        # === STEP 5: Wind Advection ===
+        # Wind affects particles directly - use API values as-is, no weighting or transition
+        # Blast momentum decays naturally, wind takes over immediately
+        
+        # Total horizontal velocity = blast (decaying) + wind (direct from API) + turbulence
+        # Blast momentum is already in vx, vy (decaying exponentially)
+        # Wind values come directly from API/model - use them directly
+        u_total = self.vx[active_indices] + u_wind + turbulence_u
+        v_total = self.vy[active_indices] + v_wind + turbulence_v
 
         # === 4. Vertical Physics (Stokes' Drag with Atmospheric Correction) ===
         # Use actual particle diameters and radii
@@ -344,10 +464,56 @@ class ParticleManager:
         
         v_settling = v_terminal * drag_correction
         
-        # --- 4f. Total Vertical Velocity ---
-        # No vertical wind component (removed as per user request)
-        # Only settling + turbulence
-        w_total = -v_settling + turbulence_w  # Negative because downward
+        # --- 4f. Wind-Induced Turbulent Mixing Effect on Settling ---
+        # CRITICAL: Strong winds create turbulent mixing that reduces effective settling velocity
+        # This is a key mechanism - particles stay suspended longer in windy conditions
+        # Source: Stull (1988) - turbulent mixing in boundary layer reduces particle settling
+        # 
+        # Turbulent mixing coefficient: stronger winds = more mixing = slower effective settling
+        # Typical reduction: 10-50% depending on wind speed and atmospheric stability
+        # Reference: Seinfeld & Pandis (2016) - turbulent mixing reduces gravitational settling
+        
+        # Calculate mixing reduction factor based on wind speed and turbulence
+        # Stronger horizontal wind = more turbulent mixing = particles stay suspended longer
+        horizontal_wind_speed = np.sqrt(u_wind**2 + v_wind**2)
+        
+        # Turbulent mixing reduces effective settling velocity
+        # Mixing strength scales with wind speed (Stull 1988, Ch. 9)
+        # Typical mixing reduction: 0.5-0.9 (50% to 10% reduction in settling velocity)
+        # Stronger winds create more mixing, keeping particles suspended longer
+        mixing_reduction_factor = np.ones_like(v_settling)
+        
+        # Apply mixing reduction based on wind speed and altitude
+        # Boundary layer (< 2 km): Strong mixing effect
+        boundary_layer_mask = alts_active <= 2000.0
+        if np.any(boundary_layer_mask):
+            # In boundary layer, mixing is strongest
+            # Reduction: 0.5 (50% slower settling) at 20 m/s wind, 0.9 (10% slower) at 0 m/s
+            wind_factor = np.clip(horizontal_wind_speed[boundary_layer_mask] / 20.0, 0.0, 1.0)
+            mixing_reduction_factor[boundary_layer_mask] = 0.9 - 0.4 * wind_factor
+        
+        # Troposphere (2-10 km): Moderate mixing
+        troposphere_mask = (alts_active > 2000.0) & (alts_active <= 10000.0)
+        if np.any(troposphere_mask):
+            # Less mixing in free troposphere
+            wind_factor = np.clip(horizontal_wind_speed[troposphere_mask] / 30.0, 0.0, 1.0)
+            mixing_reduction_factor[troposphere_mask] = 0.95 - 0.2 * wind_factor
+        
+        # Stratosphere (> 10 km): Minimal mixing (stable)
+        stratosphere_mask = alts_active > 10000.0
+        if np.any(stratosphere_mask):
+            # Very stable, minimal mixing effect
+            mixing_reduction_factor[stratosphere_mask] = 0.98
+        
+        # Apply mixing reduction to settling velocity
+        # Stronger winds = more mixing = slower effective settling = particles stay airborne longer
+        v_settling_effective = v_settling * mixing_reduction_factor
+        
+        # --- 4g. Total Vertical Velocity ---
+        # Settling velocity (downward, reduced by mixing) + vertical wind + turbulence
+        # Vertical wind can be updraft (positive) or downdraft (negative)
+        # Turbulent mixing reduces effective settling, keeping particles suspended longer
+        w_total = -v_settling_effective + w_wind + turbulence_w  # Negative settling because downward
 
         # === 5. Integration ===
         current_lats = self.lats[active_indices]

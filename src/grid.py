@@ -3,6 +3,12 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 import os
 import time
+try:
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+    CARTOPY_AVAILABLE = True
+except ImportError:
+    CARTOPY_AVAILABLE = False
 
 
 class GridMapper:
@@ -67,6 +73,324 @@ class GridMapper:
         # Save to file instead of showing (better for headless environments)
         plt.savefig(filename)
         print(f"Map saved to {filename}")
+        plt.close()
+
+    def plot_world_map_deposition(self, particle_manager, origin_lat, origin_lon, 
+                                   filename="fallout_world_map.png"):
+        """
+        Plots a modern world map showing fallout deposition with proper geographic projection.
+        Uses cartopy for beautiful world map visualization with coastlines and borders.
+        
+        Args:
+            particle_manager: ParticleManager instance
+            origin_lat: Explosion origin latitude
+            origin_lon: Explosion origin longitude
+            filename: Output filename
+        """
+        if not CARTOPY_AVAILABLE:
+            print("Cartopy not available. Falling back to standard plot_deposition.")
+            self.plot_deposition(particle_manager, filename)
+            return
+        
+        lats = particle_manager.lats
+        lons = particle_manager.lons
+        active = particle_manager.active
+        activity = particle_manager.activity
+        
+        # Get timestamp for title
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        
+        # Plot only deposited particles (inactive)
+        deposited_mask = ~active
+        
+        if np.sum(deposited_mask) == 0:
+            print("No deposition to plot yet.")
+            return
+        
+        # Determine map extent based on particle locations
+        # Handle longitude wrapping (e.g., particles from -179 to 179)
+        lons_deposited = lons[deposited_mask]
+        lon_min, lon_max = np.min(lons_deposited), np.max(lons_deposited)
+        lon_range = lon_max - lon_min
+        
+        # If longitude range is large, might need to handle wrapping
+        # For now, use the actual range (cartopy handles wrapping)
+        lat_min, lat_max = np.min(lats[deposited_mask]), np.max(lats[deposited_mask])
+        
+        # Add padding (20% on each side, minimum 5 degrees)
+        lat_range = lat_max - lat_min
+        lat_padding = max(lat_range * 0.2, 5.0)
+        lon_padding = max(lon_range * 0.2, 5.0)
+        
+        # Clamp to valid ranges
+        lat_min = max(-90, lat_min - lat_padding)
+        lat_max = min(90, lat_max + lat_padding)
+        lon_min = max(-180, lon_min - lon_padding)
+        lon_max = min(180, lon_max + lon_padding)
+        
+        # If particles span very large area, use global view
+        if lon_range > 120 or lat_range > 80:
+            lat_min, lat_max = -90, 90
+            lon_min, lon_max = -180, 180
+        # If particles span moderate area but cross date line, use global view
+        elif lon_range > 180:
+            lat_min, lat_max = -90, 90
+            lon_min, lon_max = -180, 180
+        
+        # Create figure with PlateCarree projection (standard lat/lon)
+        fig = plt.figure(figsize=(16, 10), facecolor='#1a1a1a')
+        ax = plt.axes(projection=ccrs.PlateCarree())
+        
+        # Set map extent
+        ax.set_extent([lon_min, lon_max, lat_min, lat_max], crs=ccrs.PlateCarree())
+        
+        # Add modern map features
+        ax.add_feature(cfeature.COASTLINE, linewidth=0.8, edgecolor='#4a4a4a', alpha=0.8)
+        ax.add_feature(cfeature.BORDERS, linewidth=0.5, edgecolor='#6a6a6a', alpha=0.6, linestyle='--')
+        ax.add_feature(cfeature.LAND, facecolor='#2d2d2d', alpha=0.7)
+        ax.add_feature(cfeature.OCEAN, facecolor='#1a1a2e', alpha=0.8)
+        
+        # Add gridlines with modern styling
+        gl = ax.gridlines(crs=ccrs.PlateCarree(), draw_labels=True,
+                         linewidth=0.5, color='#666666', alpha=0.5, linestyle=':')
+        gl.top_labels = False
+        gl.right_labels = False
+        gl.xlabel_style = {'size': 10, 'color': '#cccccc'}
+        gl.ylabel_style = {'size': 10, 'color': '#cccccc'}
+        
+        # Prepare activity data for coloring
+        activities_plotted = activity[deposited_mask]
+        
+        # Use log scale for better visualization of wide activity range
+        # Add small epsilon to avoid log(0)
+        epsilon = 1e-10
+        log_activities = np.log10(activities_plotted + epsilon)
+        
+        # Create modern colormap (plasma or inferno for radioactive theme)
+        # Using 'plasma' for modern look: dark purple -> pink -> yellow
+        scatter = ax.scatter(
+            lons[deposited_mask],
+            lats[deposited_mask],
+            c=log_activities,
+            cmap='plasma',  # Modern colormap: purple -> pink -> yellow
+            s=15,
+            alpha=0.75,
+            edgecolors='white',
+            linewidths=0.3,
+            transform=ccrs.PlateCarree(),
+            zorder=10
+        )
+        
+        # Plot active (airborne) particles with subtle styling
+        if np.sum(active) > 0:
+            ax.scatter(
+                lons[active],
+                lats[active],
+                c='#00a8ff',  # Modern blue
+                s=3,
+                alpha=0.3,
+                edgecolors='none',
+                transform=ccrs.PlateCarree(),
+                zorder=5,
+                label='Airborne'
+            )
+        
+        # Add colorbar with modern styling
+        cbar = plt.colorbar(scatter, ax=ax, orientation='vertical', 
+                           pad=0.02, shrink=0.6, aspect=20)
+        cbar.set_label('Log₁₀ Radioactivity (Becquerels)', 
+                      rotation=270, labelpad=20, color='#cccccc', fontsize=11, fontweight='bold')
+        cbar.ax.tick_params(colors='#cccccc', labelsize=9)
+        cbar.ax.set_facecolor('#1a1a1a')
+        
+        # Modern title styling
+        title = f"Nuclear Fallout Deposition - World Map\nGenerated: {timestamp}"
+        ax.set_title(title, fontsize=16, fontweight='bold', color='#ffffff', pad=20)
+        
+        # Add legend with modern styling
+        legend = ax.legend(loc='upper left', framealpha=0.9, 
+                          facecolor='#2d2d2d', edgecolor='#666666',
+                          fontsize=10, labelcolor='#cccccc')
+        legend.get_frame().set_linewidth(1)
+        
+        # Set figure background
+        fig.patch.set_facecolor('#1a1a1a')
+        
+        # Save with high DPI for quality
+        plt.savefig(filename, dpi=300, facecolor='#1a1a1a', bbox_inches='tight', 
+                   edgecolor='none')
+        print(f"World map saved to {filename}")
+        plt.close()
+
+    def plot_time_lapse_deposition(self, snapshots, origin_lat, origin_lon, 
+                                   time_intervals_hours=[2, 6, 12, 24, 48],
+                                   output_dir="simulation_results", prefix="timelapse"):
+        """
+        Creates time-lapse maps showing deposition progression at different time intervals.
+        
+        Args:
+            snapshots: List of particle snapshots from simulation
+            origin_lat: Explosion origin latitude
+            origin_lon: Explosion origin longitude
+            time_intervals_hours: List of time intervals (hours) to create maps for
+            output_dir: Output directory for maps
+            prefix: Filename prefix
+        """
+        if not CARTOPY_AVAILABLE:
+            print("Cartopy not available. Cannot create time-lapse maps.")
+            return
+        
+        if not snapshots:
+            print("No snapshots available for time-lapse.")
+            return
+        
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        
+        # Find snapshots closest to each time interval
+        for target_hours in time_intervals_hours:
+            target_seconds = target_hours * 3600.0
+            
+            # Find closest snapshot
+            best_snapshot = None
+            best_diff = float('inf')
+            
+            for snapshot in snapshots:
+                diff = abs(snapshot['time'] - target_seconds)
+                if diff < best_diff:
+                    best_diff = diff
+                    best_snapshot = snapshot
+            
+            if best_snapshot is None:
+                continue
+            
+            # Create map for this time interval
+            lats = best_snapshot['lats']
+            lons = best_snapshot['lons']
+            active = best_snapshot['active']
+            
+            deposited_mask = ~active
+            
+            if np.sum(deposited_mask) == 0:
+                print(f"No deposition at {target_hours}h mark, skipping...")
+                continue
+            
+            # Get activity if available in snapshot
+            if 'activity' in best_snapshot:
+                activity = best_snapshot['activity']
+                activities_plotted = activity[deposited_mask]
+                epsilon = 1e-10
+                log_activities = np.log10(activities_plotted + epsilon)
+                color_data = log_activities
+                color_label = 'Log₁₀ Radioactivity (Becquerels)'
+            else:
+                # Fallback: use distance-based coloring
+                lats_deposited = lats[deposited_mask]
+                lons_deposited = lons[deposited_mask]
+                dlat = (lats_deposited - origin_lat) * 111.0
+                dlon = (lons_deposited - origin_lon) * 111.0 * np.cos(np.radians(origin_lat))
+                distances = np.sqrt(dlat**2 + dlon**2)
+                max_dist = np.max(distances) if len(distances) > 0 else 1000.0
+                color_data = 1.0 - (distances / max_dist) if max_dist > 0 else np.ones_like(distances)
+                color_label = 'Deposition Intensity (Normalized)'
+            
+            # Determine map extent
+            lons_deposited = lons[deposited_mask]
+            lats_deposited = lats[deposited_mask]
+            
+            lon_min, lon_max = np.min(lons_deposited), np.max(lons_deposited)
+            lat_min, lat_max = np.min(lats_deposited), np.max(lats_deposited)
+            
+            lon_range = lon_max - lon_min
+            lat_range = lat_max - lat_min
+            
+            # Add padding
+            lat_padding = max(lat_range * 0.2, 5.0)
+            lon_padding = max(lon_range * 0.2, 5.0)
+            
+            lat_min = max(-90, lat_min - lat_padding)
+            lat_max = min(90, lat_max + lat_padding)
+            lon_min = max(-180, lon_min - lon_padding)
+            lon_max = min(180, lon_max + lon_padding)
+            
+            # Use global view if spread is large
+            if lon_range > 120 or lat_range > 80:
+                lat_min, lat_max = -90, 90
+                lon_min, lon_max = -180, 180
+            
+            # Create figure
+            fig = plt.figure(figsize=(16, 10), facecolor='#1a1a1a')
+            ax = plt.axes(projection=ccrs.PlateCarree())
+            ax.set_extent([lon_min, lon_max, lat_min, lat_max], crs=ccrs.PlateCarree())
+            
+            # Add map features
+            ax.add_feature(cfeature.COASTLINE, linewidth=0.8, edgecolor='#4a4a4a', alpha=0.8)
+            ax.add_feature(cfeature.BORDERS, linewidth=0.5, edgecolor='#6a6a6a', alpha=0.6, linestyle='--')
+            ax.add_feature(cfeature.LAND, facecolor='#2d2d2d', alpha=0.7)
+            ax.add_feature(cfeature.OCEAN, facecolor='#1a1a2e', alpha=0.8)
+            
+            # Gridlines
+            gl = ax.gridlines(crs=ccrs.PlateCarree(), draw_labels=True,
+                             linewidth=0.5, color='#666666', alpha=0.5, linestyle=':')
+            gl.top_labels = False
+            gl.right_labels = False
+            gl.xlabel_style = {'size': 10, 'color': '#cccccc'}
+            gl.ylabel_style = {'size': 10, 'color': '#cccccc'}
+            
+            # Plot deposited particles
+            scatter = ax.scatter(
+                lons_deposited,
+                lats_deposited,
+                c=color_data,
+                cmap='plasma',
+                s=20,
+                alpha=0.8,
+                edgecolors='white',
+                linewidths=0.3,
+                transform=ccrs.PlateCarree(),
+                zorder=10
+            )
+            
+            # Plot airborne particles
+            if np.sum(active) > 0:
+                ax.scatter(
+                    lons[active],
+                    lats[active],
+                    c='#00a8ff',
+                    s=5,
+                    alpha=0.4,
+                    edgecolors='none',
+                    transform=ccrs.PlateCarree(),
+                    zorder=5,
+                    label='Airborne'
+                )
+            
+            # Colorbar
+            cbar = plt.colorbar(scatter, ax=ax, orientation='vertical',
+                               pad=0.02, shrink=0.6, aspect=20)
+            cbar.set_label(color_label, 
+                          rotation=270, labelpad=20, color='#cccccc', fontsize=11, fontweight='bold')
+            cbar.ax.tick_params(colors='#cccccc', labelsize=9)
+            cbar.ax.set_facecolor('#1a1a1a')
+            
+            # Title with time information
+            actual_time_hours = best_snapshot['time'] / 3600.0
+            title = f"Nuclear Fallout Deposition - {target_hours}h Mark\n"
+            title += f"Actual Time: {actual_time_hours:.1f}h | Deposited: {np.sum(deposited_mask)} particles"
+            ax.set_title(title, fontsize=16, fontweight='bold', color='#ffffff', pad=20)
+            
+            # Legend
+            legend = ax.legend(loc='upper left', framealpha=0.9,
+                              facecolor='#2d2d2d', edgecolor='#666666',
+                              fontsize=10, labelcolor='#cccccc')
+            legend.get_frame().set_linewidth(1)
+            
+            fig.patch.set_facecolor('#1a1a1a')
+            
+            # Save
+            filename = os.path.join(output_dir, f"{prefix}_{timestamp}_{target_hours}h_deposition.png")
+            plt.savefig(filename, dpi=300, facecolor='#1a1a1a', bbox_inches='tight', edgecolor='none')
+            print(f"Time-lapse map saved: {filename}")
+            plt.close()
 
     def plot_airborne_over_time(self, time_history, airborne_history, filename="airborne_over_time.png"):
         """
@@ -137,19 +461,6 @@ class GridMapper:
                 edgecolors='darkblue',
                 linewidths=0.5
             )
-        
-        # Mark explosion origin
-        plt.scatter(
-            origin_lon,
-            origin_lat,
-            c="yellow",
-            s=200,
-            marker="*",
-            edgecolors="black",
-            linewidths=2,
-            label="Explosion Origin",
-            zorder=10
-        )
         
         plt.title(f"Particle Positions (Relative to Explosion)\nGenerated: {timestamp}", fontsize=14, fontweight='bold')
         plt.xlabel("Longitude", fontsize=12)
@@ -222,22 +533,8 @@ class GridMapper:
                 linewidths=0.5
             )
         
-        # Mark explosion origin (at ground level and at max initial altitude)
+        # Draw a vertical line from ground to max altitude at explosion origin
         max_alt = np.max(alts) if len(alts) > 0 else 0
-        ax.scatter(
-            origin_lon,
-            origin_lat,
-            0,
-            c="yellow",
-            s=300,
-            marker="*",
-            edgecolors="black",
-            linewidths=2,
-            label="Explosion Origin (Ground)",
-            zorder=10
-        )
-        
-        # Draw a vertical line from ground to max altitude
         if max_alt > 0:
             ax.plot(
                 [origin_lon, origin_lon],
@@ -430,7 +727,7 @@ class GridMapper:
         
         # Deposited & Origin
         custom_lines.append(Line2D([0], [0], marker='x', color='w', markeredgecolor='red', markersize=8, label='Deposited (Ground)'))
-        custom_lines.append(Line2D([0], [0], marker='*', color='w', markerfacecolor='yellow', markeredgecolor='black', markersize=15, label='Origin'))
+        custom_lines.append(Line2D([0], [0], marker='*', color='w', markerfacecolor='yellow', markeredgecolor='black', markersize=10, label='Origin'))  # Reduced from 15
         
         # Mark explosion origin
         ax.scatter(
@@ -438,10 +735,10 @@ class GridMapper:
             origin_lat,
             0,
             c="yellow",
-            s=500,
+            s=100,  # Reduced from 500
             marker="*",
             edgecolors="black",
-            linewidths=3,
+            linewidths=1.5,
             zorder=1000
         )
         
