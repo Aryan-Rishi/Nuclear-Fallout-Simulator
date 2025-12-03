@@ -3,7 +3,6 @@ import time
 import glob
 from src.simulation import FalloutSimulation
 from src.grid import GridMapper
-import plot_geographical_map
 
 
 def ensure_wind_data(data_dir="gfs_data", min_files=24):

@@ -86,6 +86,10 @@ class ParticleManager:
         print(f"  Torus major radius: {r_major/1000:.1f} km")
         print(f"  Torus minor radius: {r_minor/1000:.1f} km")
 
+        # 2. Toroidal distribution angles
+        theta_torus = np.random.uniform(0.0, 2.0 * np.pi, num_particles)
+        phi_torus = np.random.uniform(0.0, 2.0 * np.pi, num_particles)
+
         u = np.random.uniform(0, 1, num_particles)
         r_tube = r_minor * np.sqrt(u)
 
@@ -258,7 +262,11 @@ class ParticleManager:
         # === STEP 1: Horizontal Physics (Blast Momentum Decay) ===
         # The initial blast momentum decays over time due to air resistance
         # Use exponential decay: v(t) = v0 * exp(-t/tau)
-        
+        # Time constant depends on yield (larger yield → longer blast momentum persistence)
+        yield_mt = max(self.yield_kt / 1000.0, 0.001)
+        tau_decay = 2000.0 * (yield_mt**0.25)
+        tau_decay = np.clip(tau_decay, 600.0, 7200.0)  # Clamp between 10 min and 2 hours
+
         decay_factor = np.exp(-dt / tau_decay)
         self.vx[active_indices] *= decay_factor
         self.vy[active_indices] *= decay_factor
