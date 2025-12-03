@@ -32,7 +32,7 @@ class GFSWindData:
     """
     
     def __init__(self, origin_lat: float, origin_lon: float, 
-                 gfs_data_dir: str = "gfs_data"):
+                 gfs_data_dir: str = "gfs_data", gfs_date: Optional[str] = None):
         """
         Initialize GFS wind data reader.
         
@@ -40,10 +40,14 @@ class GFSWindData:
             origin_lat: Origin latitude (for reference)
             origin_lon: Origin longitude (for reference)
             gfs_data_dir: Directory containing downloaded GFS GRIB2 files
+            gfs_date: Optional date filter in YYYYMMDD format (e.g., "20251125")
+                     If None, loads all available GFS files. If specified, only loads
+                     files matching that date.
         """
         self.origin_lat = origin_lat
         self.origin_lon = origin_lon
         self.gfs_data_dir = gfs_data_dir
+        self.gfs_date = gfs_date  # Date filter in YYYYMMDD format
         
         # Check if GRIB reading libraries are available
         if not PYGRIB_AVAILABLE and not XARRAY_AVAILABLE:
@@ -95,7 +99,7 @@ class GFSWindData:
         self._load_gfs_data()
     
     def _load_gfs_data(self):
-        """Load all available GFS GRIB2 files."""
+        """Load GFS GRIB2 files, optionally filtered by date."""
         if not os.path.exists(self.gfs_data_dir):
             raise FileNotFoundError(
                 f"GFS data directory not found: {self.gfs_data_dir}\n"
@@ -111,7 +115,26 @@ class GFSWindData:
                 f"Please run download_gfs_data.py first to download GFS data."
             )
         
-        print(f"Loading GFS wind data from {len(grib_files)} files...")
+        # Filter by date if specified
+        if self.gfs_date is not None:
+            filtered_files = []
+            for fname in grib_files:
+                # Filename format: gfs_YYYYMMDD_HH_fHHH.grib2
+                parts = os.path.basename(fname).split('_')
+                if len(parts) >= 2:
+                    file_date = parts[1]  # Extract date from filename
+                    if file_date == self.gfs_date:
+                        filtered_files.append(fname)
+            grib_files = filtered_files
+            
+            if not grib_files:
+                raise FileNotFoundError(
+                    f"No GFS files found for date {self.gfs_date} in {self.gfs_data_dir}\n"
+                    f"Available dates can be checked by listing files in the directory."
+                )
+            print(f"Loading GFS wind data for date {self.gfs_date} from {len(grib_files)} files...")
+        else:
+            print(f"Loading GFS wind data from {len(grib_files)} files (all dates)...")
         
         # Extract forecast hours from filenames
         forecast_hours = []
@@ -428,9 +451,12 @@ class GFSWindData:
         return (u_wind, v_wind, w_wind)
     
     def _interpolate_2d(self, data: np.ndarray, lat: float, lon: float) -> float:
-        """Bilinear interpolation of 2D grid data to a point."""
-        # Find grid indices for bilinear interpolation
-        # Find the four surrounding grid points
+        """
+        Bilinear interpolation of 2D grid data to a point.
+        Handles longitude wrap-around (grid: 0°E, then 320°E-359.75°E).
+        """
+        # Normalize longitude to 0-360 range
+        lon_normalized = lon % 360.0
         
         # Find latitude indices
         lat_idx = np.searchsorted(self.lat_grid, lat)
@@ -444,15 +470,39 @@ class GFSWindData:
             lat_idx0 = lat_idx - 1
             lat_idx1 = lat_idx
         
-        # Find longitude indices
-        lon_idx = np.searchsorted(self.lon_grid, lon)
+        # Find longitude indices - handle wrap-around grid structure
+        # Grid structure: [0°, 320°, 320.25°, ..., 359.75°]
+        # So 0° and 359.75° are adjacent in wrap-around space but at opposite ends of array
+        
+        # Normalize grid longitudes for comparison
+        lon_grid_norm = self.lon_grid % 360.0
+        
+        # Find insertion point
+        lon_idx = np.searchsorted(lon_grid_norm, lon_normalized)
+        
+        # Handle wrap-around boundaries
         if lon_idx == 0:
-            lon_idx0 = 0
-            lon_idx1 = 0
+            # At or before first point (0°)
+            # Check if we should wrap to end (359.75°)
+            if lon_normalized > 180.0:
+                # Closer to end of array (359.75°)
+                lon_idx0 = len(self.lon_grid) - 1
+                lon_idx1 = 0  # Wrap to beginning
+            else:
+                lon_idx0 = 0
+                lon_idx1 = 0
         elif lon_idx >= len(self.lon_grid):
-            lon_idx0 = len(self.lon_grid) - 1
-            lon_idx1 = len(self.lon_grid) - 1
+            # At or after last point (359.75°)
+            # Check if we should wrap to beginning (0°)
+            if lon_normalized < 180.0:
+                # Closer to beginning (0°)
+                lon_idx0 = len(self.lon_grid) - 1
+                lon_idx1 = 0  # Wrap to beginning
+            else:
+                lon_idx0 = len(self.lon_grid) - 1
+                lon_idx1 = len(self.lon_grid) - 1
         else:
+            # Normal case: between two adjacent points
             lon_idx0 = lon_idx - 1
             lon_idx1 = lon_idx
         
@@ -465,14 +515,26 @@ class GFSWindData:
         # Get coordinates
         lat0 = self.lat_grid[lat_idx0]
         lat1 = self.lat_grid[lat_idx1] if lat_idx1 < len(self.lat_grid) else lat0
-        lon0 = self.lon_grid[lon_idx0]
-        lon1 = self.lon_grid[lon_idx1] if lon_idx1 < len(self.lon_grid) else lon0
+        lon0 = lon_grid_norm[lon_idx0]
+        lon1 = lon_grid_norm[lon_idx1]
+        
+        # Handle longitude wrap-around for interpolation
+        # If lon1 < lon0, we've wrapped around (e.g., 359.75° to 0°)
+        if lon1 < lon0:
+            # Wrap-around: adjust lon1 to be > lon0
+            lon1 += 360.0
         
         # Bilinear interpolation
         if lat1 != lat0 and lon1 != lon0:
             # Normal bilinear interpolation
-            lat_alpha = (lat - lat0) / (lat1 - lat0)
-            lon_alpha = (lon - lon0) / (lon1 - lon0)
+            lat_alpha = (lat - lat0) / (lat1 - lat0) if lat1 != lat0 else 0.0
+            
+            # Longitude interpolation (handles wrap-around via adjusted lon1)
+            lon_alpha = (lon_normalized - lon0) / (lon1 - lon0) if (lon1 - lon0) > 0 else 0.0
+            
+            # Clamp interpolation weights
+            lat_alpha = np.clip(lat_alpha, 0.0, 1.0)
+            lon_alpha = np.clip(lon_alpha, 0.0, 1.0)
             
             # Interpolate along latitude first
             z0 = (1.0 - lat_alpha) * z00 + lat_alpha * z10
@@ -482,14 +544,18 @@ class GFSWindData:
             result = (1.0 - lon_alpha) * z0 + lon_alpha * z1
         elif lat1 != lat0:
             # Linear interpolation along latitude only
-            lat_alpha = (lat - lat0) / (lat1 - lat0)
+            lat_alpha = (lat - lat0) / (lat1 - lat0) if lat1 != lat0 else 0.0
+            lat_alpha = np.clip(lat_alpha, 0.0, 1.0)
             result = (1.0 - lat_alpha) * z00 + lat_alpha * z10
         elif lon1 != lon0:
-            # Linear interpolation along longitude only
-            lon_alpha = (lon - lon0) / (lon1 - lon0)
+            # Linear interpolation along longitude only (with wrap-around)
+            if lon1 < lon0:
+                lon1 += 360.0
+            lon_alpha = (lon_normalized - lon0) / (lon1 - lon0) if (lon1 - lon0) > 0 else 0.0
+            lon_alpha = np.clip(lon_alpha, 0.0, 1.0)
             result = (1.0 - lon_alpha) * z00 + lon_alpha * z01
         else:
-            # Single point (shouldn't happen, but handle it)
+            # Single point
             result = z00
         
         return float(result)

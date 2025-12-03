@@ -13,7 +13,7 @@ import numpy as np
 class RainModel:
     """
     Manages rain intensity data for the simulation.
-    Supports constant rain modes: 5, 10, 20, 30 mm/hr, or custom constant intensity.
+    Supports constant rain modes: 5, 10, 20, 30, 50 mm/hr, or custom constant intensity.
     Rain is constant across the globe (same intensity everywhere from surface to cloud top).
     Rain forms within the cloud (between cloud base and cloud top) and falls below the cloud.
     """
@@ -23,6 +23,7 @@ class RainModel:
     PRESET_10MM = 10.0  # 10 mm/hr
     PRESET_20MM = 20.0  # 20 mm/hr
     PRESET_30MM = 30.0  # 30 mm/hr
+    PRESET_50MM = 50.0  # 50 mm/hr
     
     # Cloud base heights (meters) - correlated with rain intensity
     # Sources (authoritative meteorological references):
@@ -50,6 +51,7 @@ class RainModel:
     CLOUD_BASE_10MM = 1200.0  # 1.2 km - Nimbostratus (moderate rain)
     CLOUD_BASE_20MM = 800.0   # 0.8 km - Cumulonimbus (heavy rain)
     CLOUD_BASE_30MM = 600.0   # 0.6 km - Cumulonimbus (very heavy rain, thunderstorms)
+    CLOUD_BASE_50MM = 400.0   # 0.4 km - Cumulonimbus (extreme rain, severe thunderstorms)
     
     # Cloud top heights (meters) - where rain formation occurs within the cloud
     # Sources:
@@ -65,6 +67,7 @@ class RainModel:
     CLOUD_TOP_10MM = 5000.0  # 5.0 km - Nimbostratus (moderate rain)
     CLOUD_TOP_20MM = 12000.0 # 12.0 km - Cumulonimbus (heavy rain)
     CLOUD_TOP_30MM = 15000.0 # 15.0 km - Cumulonimbus (very heavy rain, thunderstorms)
+    CLOUD_TOP_50MM = 18000.0 # 18.0 km - Cumulonimbus (extreme rain, severe thunderstorms)
     
     # Default cloud base and top (used for "constant" mode with custom intensity)
     # Reference: Holton (2004) "An Introduction to Dynamic Meteorology", Ch. 7
@@ -76,7 +79,7 @@ class RainModel:
         Initialize RainModel.
         
         Args:
-            mode: Rain mode - "none", "constant", "5mm", "10mm", "20mm", "30mm"
+            mode: Rain mode - "none", "constant", "5mm", "10mm", "20mm", "30mm", "50mm"
             intensity_mmph: Rain intensity in mm/hr (used for "constant" mode)
             cloud_base_m: Cloud base height in meters (for altitude-dependent scavenging)
             cloud_top_m: Cloud top height in meters (for altitude-dependent scavenging)
@@ -106,6 +109,11 @@ class RainModel:
             self.intensity_mmph = self.PRESET_30MM
             self.cloud_base_m = self.CLOUD_BASE_30MM
             self.cloud_top_m = self.CLOUD_TOP_30MM
+            self.mode = "constant"
+        elif self.mode == "50mm":
+            self.intensity_mmph = self.PRESET_50MM
+            self.cloud_base_m = self.CLOUD_BASE_50MM
+            self.cloud_top_m = self.CLOUD_TOP_50MM
             self.mode = "constant"
         elif self.mode == "none":
             self.intensity_mmph = 0.0

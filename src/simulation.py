@@ -16,7 +16,8 @@ class FalloutSimulation:
 
     def __init__(self, yield_kt, origin_lat, origin_lon, num_particles=1000, 
                  rain_mode=None, rain_intensity_mmph=None, wind_speed=None, 
-                 wind_direction=None, wind_mode=None, use_real_wind=False, use_real_rain=False):
+                 wind_direction=None, wind_mode=None, use_real_wind=False, use_real_rain=False,
+                 gfs_date=None):
         # Note: use_real_rain parameter kept for backward compatibility but is ignored (API removed)
         self.particles = ParticleManager()
         self.origin_lat = origin_lat
@@ -35,7 +36,8 @@ class FalloutSimulation:
             wind_direction=wind_direction if wind_direction is not None else DEFAULT_WIND_DIRECTION,
             origin_lat=origin_lat,
             origin_lon=origin_lon,
-            use_real_data=use_real_wind
+            use_real_data=use_real_wind,
+            gfs_date=gfs_date
         )
 
         # initialise
@@ -57,20 +59,6 @@ class FalloutSimulation:
             'deposition_lons': [],
             'deposition_activity': []
         }
-        
-        # Print weather conditions
-        weather_conditions = []
-        if self.rain_model.mode != "none":
-            if self.rain_model.mode == "realtime":
-                weather_conditions.append(f"RAIN (REALTIME)")
-            else:
-                weather_conditions.append(f"RAIN ({self.rain_model.intensity_mmph:.2f} mm/h, {self.rain_model.mode.upper()})")
-        if self.wind_model.mode != "none":
-            weather_conditions.append(f"WIND ({self.wind_model.surface_wind_speed:.1f} m/s @ {self.wind_model.surface_wind_direction:.0f}°)")
-        if len(weather_conditions) == 0:
-            print("Weather Condition: DRY, NO WIND")
-        else:
-            print(f"Weather Condition: {', '.join(weather_conditions)}")
 
     def run(self, snapshot_interval=5, max_steps=MAX_TIME_STEPS):
         """

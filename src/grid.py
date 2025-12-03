@@ -12,6 +12,19 @@ except ImportError:
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 
+# Try to import imageio for animation creation
+try:
+    import imageio
+    IMAGEIO_AVAILABLE = True
+except ImportError:
+    try:
+        from PIL import Image
+        PILLOW_AVAILABLE = True
+        IMAGEIO_AVAILABLE = False
+    except ImportError:
+        IMAGEIO_AVAILABLE = False
+        PILLOW_AVAILABLE = False
+
 
 class GridMapper:
     """
@@ -187,7 +200,7 @@ class GridMapper:
                 transform=ccrs.PlateCarree(),
                 zorder=5,
                 label='Airborne'
-            )
+        )
         
         # Add colorbar with modern styling
         cbar = plt.colorbar(scatter, ax=ax, orientation='vertical', 
@@ -218,7 +231,8 @@ class GridMapper:
 
     def plot_time_lapse_deposition(self, snapshots, origin_lat, origin_lon, 
                                    time_intervals_hours=[2, 6, 12, 24, 48],
-                                   output_dir="simulation_results", prefix="timelapse"):
+                                   output_dir="simulation_results", prefix="timelapse",
+                                   use_fixed_extent=False, animation_mode=False):
         """
         Creates time-lapse maps showing deposition progression at different time intervals.
         
@@ -229,16 +243,63 @@ class GridMapper:
             time_intervals_hours: List of time intervals (hours) to create maps for
             output_dir: Output directory for maps
             prefix: Filename prefix
+            use_fixed_extent: If True, calculate fixed map extent from all snapshots (for animation)
+            animation_mode: If True, use "anim" in filename and generate frames for animation
+        
+        Returns:
+            List of frame filenames created (for animation generation)
         """
         if not CARTOPY_AVAILABLE:
             print("Cartopy not available. Cannot create time-lapse maps.")
-            return
+            return []
         
         if not snapshots:
             print("No snapshots available for time-lapse.")
-            return
+            return []
         
         timestamp = time.strftime("%Y%m%d_%H%M%S")
+        frame_files = []
+        
+        # Calculate fixed extent from all snapshots if requested (for animation)
+        fixed_extent = None
+        if use_fixed_extent:
+            print("  Calculating fixed map extent from all snapshots...")
+            all_lons = []
+            all_lats = []
+            for snapshot in snapshots:
+                lats = snapshot['lats']
+                lons = snapshot['lons']
+                active = snapshot['active']
+                deposited_mask = ~active
+                if np.sum(deposited_mask) > 0:
+                    all_lons.extend(lons[deposited_mask])
+                    all_lats.extend(lats[deposited_mask])
+            
+            if len(all_lons) > 0:
+                lon_min_fixed = np.min(all_lons)
+                lon_max_fixed = np.max(all_lons)
+                lat_min_fixed = np.min(all_lats)
+                lat_max_fixed = np.max(all_lats)
+                
+                lon_range = lon_max_fixed - lon_min_fixed
+                lat_range = lat_max_fixed - lat_min_fixed
+                
+                # Add padding
+                lat_padding = max(lat_range * 0.2, 5.0)
+                lon_padding = max(lon_range * 0.2, 5.0)
+                
+                lat_min_fixed = max(-90, lat_min_fixed - lat_padding)
+                lat_max_fixed = min(90, lat_max_fixed + lat_padding)
+                lon_min_fixed = max(-180, lon_min_fixed - lon_padding)
+                lon_max_fixed = min(180, lon_max_fixed + lon_padding)
+                
+                # Use global view if spread is large
+                if lon_range > 120 or lat_range > 80:
+                    fixed_extent = [-180, 180, -90, 90]
+                else:
+                    fixed_extent = [lon_min_fixed, lon_max_fixed, lat_min_fixed, lat_max_fixed]
+                
+                print(f"  Fixed extent: lon [{fixed_extent[0]:.2f}, {fixed_extent[1]:.2f}], lat [{fixed_extent[2]:.2f}, {fixed_extent[3]:.2f}]")
         
         # Find snapshots closest to each time interval
         for target_hours in time_intervals_hours:
@@ -268,6 +329,10 @@ class GridMapper:
                 print(f"No deposition at {target_hours}h mark, skipping...")
                 continue
             
+            # Get deposited particle coordinates (needed for both plotting and extent calculation)
+            lons_deposited = lons[deposited_mask]
+            lats_deposited = lats[deposited_mask]
+            
             # Get activity if available in snapshot
             if 'activity' in best_snapshot:
                 activity = best_snapshot['activity']
@@ -278,8 +343,6 @@ class GridMapper:
                 color_label = 'Log₁₀ Radioactivity (Becquerels)'
             else:
                 # Fallback: use distance-based coloring
-                lats_deposited = lats[deposited_mask]
-                lons_deposited = lons[deposited_mask]
                 dlat = (lats_deposited - origin_lat) * 111.0
                 dlon = (lons_deposited - origin_lon) * 111.0 * np.cos(np.radians(origin_lat))
                 distances = np.sqrt(dlat**2 + dlon**2)
@@ -287,29 +350,31 @@ class GridMapper:
                 color_data = 1.0 - (distances / max_dist) if max_dist > 0 else np.ones_like(distances)
                 color_label = 'Deposition Intensity (Normalized)'
             
-            # Determine map extent
-            lons_deposited = lons[deposited_mask]
-            lats_deposited = lats[deposited_mask]
-            
-            lon_min, lon_max = np.min(lons_deposited), np.max(lons_deposited)
-            lat_min, lat_max = np.min(lats_deposited), np.max(lats_deposited)
-            
-            lon_range = lon_max - lon_min
-            lat_range = lat_max - lat_min
-            
-            # Add padding
-            lat_padding = max(lat_range * 0.2, 5.0)
-            lon_padding = max(lon_range * 0.2, 5.0)
-            
-            lat_min = max(-90, lat_min - lat_padding)
-            lat_max = min(90, lat_max + lat_padding)
-            lon_min = max(-180, lon_min - lon_padding)
-            lon_max = min(180, lon_max + lon_padding)
-            
-            # Use global view if spread is large
-            if lon_range > 120 or lat_range > 80:
-                lat_min, lat_max = -90, 90
-                lon_min, lon_max = -180, 180
+            # Determine map extent (use fixed extent if provided, otherwise calculate per frame)
+            if fixed_extent is not None:
+                # Use fixed extent for animation (consistent grid)
+                lon_min, lon_max, lat_min, lat_max = fixed_extent
+            else:
+                # Calculate extent per frame (for static images)
+                lon_min, lon_max = np.min(lons_deposited), np.max(lons_deposited)
+                lat_min, lat_max = np.min(lats_deposited), np.max(lats_deposited)
+                
+                lon_range = lon_max - lon_min
+                lat_range = lat_max - lat_min
+                
+                # Add padding
+                lat_padding = max(lat_range * 0.2, 5.0)
+                lon_padding = max(lon_range * 0.2, 5.0)
+                
+                lat_min = max(-90, lat_min - lat_padding)
+                lat_max = min(90, lat_max + lat_padding)
+                lon_min = max(-180, lon_min - lon_padding)
+                lon_max = min(180, lon_max + lon_padding)
+                
+                # Use global view if spread is large
+                if lon_range > 120 or lat_range > 80:
+                    lat_min, lat_max = -90, 90
+                    lon_min, lon_max = -180, 180
             
             # Create figure
             fig = plt.figure(figsize=(16, 10), facecolor='#1a1a1a')
@@ -368,7 +433,7 @@ class GridMapper:
             
             # Title with time information
             actual_time_hours = best_snapshot['time'] / 3600.0
-            title = f"Nuclear Fallout Deposition - {target_hours}h Mark\n"
+            title = f"Nuclear Fallout Deposition - {target_hours:.1f}h Mark\n"
             title += f"Actual Time: {actual_time_hours:.1f}h | Deposited: {np.sum(deposited_mask)} particles"
             ax.set_title(title, fontsize=16, fontweight='bold', color='#ffffff', pad=20)
             
@@ -380,11 +445,240 @@ class GridMapper:
             
             fig.patch.set_facecolor('#1a1a1a')
             
-            # Save
-            filename = os.path.join(output_dir, f"{prefix}_{timestamp}_{target_hours}h_deposition.png")
+            # Save with filename - different pattern for animation frames
+            if animation_mode:
+                # Animation frames: use minutes for 10-minute intervals
+                time_minutes = int(target_hours * 60)
+                filename = os.path.join(output_dir, f"{prefix}_{timestamp}_anim_{time_minutes}m_deposition.png")
+            else:
+                # Static images: use hours
+                filename = os.path.join(output_dir, f"{prefix}_{timestamp}_{target_hours}h_deposition.png")
+            
             plt.savefig(filename, dpi=300, facecolor='#1a1a1a', bbox_inches='tight', edgecolor='none')
-            print(f"Time-lapse map saved: {filename}")
+            if not animation_mode or (len(frame_files) + 1) % 30 == 0 or (len(frame_files) + 1) == len(time_intervals_hours):
+                print(f"Time-lapse map saved: {filename} ({len(frame_files) + 1}/{len(time_intervals_hours)})")
+            frame_files.append(filename)
             plt.close()
+
+        return frame_files
+
+    def create_deposition_animation(self, frame_files, output_dir="simulation_results", 
+                                    prefix="timelapse", timestamp=None, fps=60, format="gif"):
+        """
+        Create an animation from deposition frame images.
+        
+        Args:
+            frame_files: List of frame image filenames (should be sorted by time)
+            output_dir: Output directory for animation
+            prefix: Filename prefix
+            timestamp: Timestamp string for filename (if None, generates new one)
+            fps: Frames per second for animation (default: 3)
+            format: Animation format - "gif" or "mp4" (default: "gif")
+        
+        Returns:
+            Animation filename if successful, None otherwise
+        """
+        if not frame_files:
+            print("No frame files provided for animation.")
+            return None
+        
+        # Sort frame files by time (extract time from filename)
+        def extract_time(filename):
+            # Filename format: prefix_timestamp_XXXh_deposition.png or prefix_timestamp_anim_XXXm_deposition.png
+            basename = os.path.basename(filename)
+            try:
+                # Extract time from filename
+                parts = basename.split('_')
+                for part in parts:
+                    if part.endswith('h') and part[:-1].replace('.', '').isdigit():
+                        return float(part[:-1]) * 60  # Convert to minutes for sorting
+                    elif part.endswith('m') and part[:-1].isdigit():
+                        # Handle minute format (for animation frames)
+                        return int(part[:-1])
+            except:
+                pass
+            return 0
+        
+        frame_files_sorted = sorted(frame_files, key=extract_time)
+        
+        if len(frame_files_sorted) < 2:
+            print(f"Need at least 2 frames for animation, got {len(frame_files_sorted)}")
+            return None
+        
+        if timestamp is None:
+            timestamp = time.strftime("%Y%m%d_%H%M%S")
+        
+        # Create animation based on available libraries
+        if format.lower() == "gif":
+            if IMAGEIO_AVAILABLE:
+                return self._create_gif_imageio(frame_files_sorted, output_dir, prefix, timestamp, fps)
+            elif PILLOW_AVAILABLE:
+                return self._create_gif_pillow(frame_files_sorted, output_dir, prefix, timestamp, fps)
+            else:
+                print("Cannot create GIF: imageio or Pillow not available.")
+                print("Install with: pip install imageio OR pip install Pillow")
+                return None
+        elif format.lower() == "mp4":
+            if IMAGEIO_AVAILABLE:
+                return self._create_mp4_imageio(frame_files_sorted, output_dir, prefix, timestamp, fps)
+            else:
+                print("Cannot create MP4: imageio not available.")
+                print("Install with: pip install imageio[ffmpeg]")
+                return None
+        else:
+            print(f"Unsupported animation format: {format}. Use 'gif' or 'mp4'.")
+            return None
+    
+    def _create_gif_imageio(self, frame_files, output_dir, prefix, timestamp, fps):
+        """Create GIF using imageio with optimized settings."""
+        try:
+            animation_file = os.path.join(output_dir, "deposition_animation.gif")
+            
+            # Use imageio writer for better memory efficiency and control
+            # Duration per frame in seconds for accurate fps
+            duration = 1.0 / float(fps)  # For 60fps: 1/60 = 0.01667 seconds per frame
+            
+            print(f"Creating GIF from {len(frame_files)} frames...")
+            
+            # Use writer API for better memory management and quality
+            with imageio.get_writer(
+                animation_file,
+                mode='I',
+                duration=duration,
+                loop=0,
+                quantizer='wu',  # Wu quantization for better color quality
+                palettesize=256  # Standard GIF palette size
+            ) as writer:
+                for i, frame_file in enumerate(frame_files):
+                    if not os.path.exists(frame_file):
+                        continue
+                    
+                    # Read and append frame
+                    frame = imageio.imread(frame_file)
+                    writer.append_data(frame)
+                    
+                    # Progress feedback for large animations
+                    if (i + 1) % 10 == 0 or (i + 1) == len(frame_files):
+                        print(f"  Processed {i + 1}/{len(frame_files)} frames...", end='\r')
+            
+            print()  # New line after progress
+            file_size_mb = os.path.getsize(animation_file) / (1024 * 1024)
+            print(f"GIF animation created: {animation_file}")
+            print(f"  Frames: {len(frame_files)}, FPS: {fps}, Size: {file_size_mb:.1f} MB")
+            return animation_file
+        except Exception as e:
+            print(f"Error creating GIF with imageio: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+    
+    def _create_gif_pillow(self, frame_files, output_dir, prefix, timestamp, fps):
+        """Create GIF using Pillow with optimized settings."""
+        try:
+            from PIL import Image
+            
+            animation_file = os.path.join(output_dir, "deposition_animation.gif")
+            
+            print(f"Creating GIF from {len(frame_files)} frames...")
+            
+            # Read first frame to get dimensions and create palette
+            if not frame_files or not os.path.exists(frame_files[0]):
+                print("No valid frame images found.")
+                return None
+            
+            first_frame = Image.open(frame_files[0])
+            
+            # Convert to RGB if needed (GIF requires RGB or palette mode)
+            if first_frame.mode != 'RGB':
+                first_frame = first_frame.convert('RGB')
+            
+            # Process all frames with consistent quantization
+            # Use same quantization method for all frames to ensure color consistency
+            frames = []
+            for i, frame_file in enumerate(frame_files):
+                if not os.path.exists(frame_file):
+                    continue
+                
+                frame = Image.open(frame_file)
+                
+                # Convert to RGB if needed
+                if frame.mode != 'RGB':
+                    frame = frame.convert('RGB')
+                
+                # Quantize frame to 256 colors for GIF compatibility
+                # Use consistent method for all frames
+                try:
+                    # Try new PIL API (Pillow 10.0+) with dithering
+                    try:
+                        frame_quantized = frame.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
+                    except (AttributeError, TypeError):
+                        # Fallback: older API
+                        frame_quantized = frame.quantize(colors=256, dither=Image.FLOYDSTEINBERG)
+                except (AttributeError, TypeError, ValueError):
+                    # Final fallback: simple quantization
+                    frame_quantized = frame.quantize(colors=256)
+                
+                frames.append(frame_quantized)
+                
+                # Progress feedback
+                if (i + 1) % 10 == 0 or (i + 1) == len(frame_files):
+                    print(f"  Processed {i + 1}/{len(frame_files)} frames...", end='\r')
+            
+            if not frames:
+                print("No valid frame images found.")
+                return None
+            
+            print()  # New line after progress
+            
+            # Calculate duration per frame (in milliseconds) for accurate fps
+            # For 60fps: 1000/60 = 16.67ms, round to nearest integer
+            # GIF format supports integer milliseconds only
+            duration_ms = round(1000.0 / float(fps))  # For 60fps: 17ms (closest to 16.67ms)
+            
+            # Create optimized GIF
+            frames[0].save(
+                animation_file,
+                save_all=True,
+                append_images=frames[1:],
+                duration=duration_ms,
+                loop=0,
+                optimize=True,  # Enable optimization
+                disposal=2  # Clear to background between frames
+            )
+            
+            file_size_mb = os.path.getsize(animation_file) / (1024 * 1024)
+            print(f"GIF animation created: {animation_file}")
+            print(f"  Frames: {len(frames)}, FPS: {fps}, Size: {file_size_mb:.1f} MB")
+            return animation_file
+        except Exception as e:
+            print(f"Error creating GIF with Pillow: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+    
+    def _create_mp4_imageio(self, frame_files, output_dir, prefix, timestamp, fps):
+        """Create MP4 using imageio with ffmpeg."""
+        try:
+            animation_file = os.path.join(output_dir, "deposition_animation.mp4")
+            
+            # Read all frames
+            frames = []
+            for frame_file in frame_files:
+                if os.path.exists(frame_file):
+                    frames.append(imageio.imread(frame_file))
+            
+            if not frames:
+                print("No valid frame images found.")
+                return None
+            
+            # Create MP4 (requires ffmpeg)
+            imageio.mimsave(animation_file, frames, fps=fps, codec='libx264', quality=8)
+            print(f"MP4 animation created: {animation_file} ({len(frames)} frames, {fps} fps)")
+            return animation_file
+        except Exception as e:
+            print(f"Error creating MP4 with imageio: {e}")
+            print("Note: MP4 creation requires ffmpeg. Install with: conda install ffmpeg OR brew install ffmpeg")
+            return None
 
     def plot_airborne_over_time(self, time_history, airborne_history, filename="airborne_over_time.png"):
         """
@@ -441,7 +735,7 @@ class GridMapper:
                 label=f"airborne ({np.sum(active)})",
                 edgecolors='darkblue',
                 linewidths=0.5
-            )
+        )
         
         plt.title(f"Particle Positions (Relative to Explosion)\nGenerated: {timestamp}", fontsize=14, fontweight='bold')
         plt.xlabel("Longitude", fontsize=12)

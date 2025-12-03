@@ -23,7 +23,7 @@ class RealWindData:
     """
     
     def __init__(self, origin_lat: float, origin_lon: float, 
-                 gfs_data_dir: str = "gfs_data"):
+                 gfs_data_dir: str = "gfs_data", gfs_date: Optional[str] = None):
         """
         Initialize real wind data loader.
         
@@ -31,10 +31,14 @@ class RealWindData:
             origin_lat: Origin latitude (for reference)
             origin_lon: Origin longitude (for reference)
             gfs_data_dir: Directory containing GFS GRIB2 files
+            gfs_date: Optional date filter in YYYYMMDD format (e.g., "20251125")
+                     If None, loads all available GFS files. If specified, only loads
+                     files matching that date.
         """
         self.origin_lat = origin_lat
         self.origin_lon = origin_lon
         self.gfs_data_dir = gfs_data_dir
+        self.gfs_date = gfs_date
         
         # Initialize climatological wind profile model for altitudes above 16 km
         self.clim_wind = ClimatologicalWindProfile()
@@ -43,8 +47,9 @@ class RealWindData:
         self.gfs_data = None
         if GFS_AVAILABLE:
             try:
-                self.gfs_data = GFSWindData(origin_lat, origin_lon, gfs_data_dir)
-                print(f"Wind Model: GFS DATA (GRIB2 files from {gfs_data_dir})")
+                self.gfs_data = GFSWindData(origin_lat, origin_lon, gfs_data_dir, gfs_date)
+                date_str = f" (date: {gfs_date})" if gfs_date else ""
+                print(f"Wind Model: GFS DATA (GRIB2 files from {gfs_data_dir}{date_str})")
             except Exception as e:
                 raise RuntimeError(
                     f"Could not load GFS data from {gfs_data_dir}: {e}\n"

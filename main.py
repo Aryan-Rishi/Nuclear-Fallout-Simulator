@@ -43,10 +43,16 @@ def main():
     ORIGIN_LAT = 51.5074  # London
     ORIGIN_LON = -0.1278
     
+    # GFS Data Date Selection
+    # Set to None to use all available GFS files, or specify a date in YYYYMMDD format
+    # Example: "20251125" for November 25, 2025
+    # This allows comparing simulations under different wind conditions
+    GFS_DATE = "20251125"  # Options: None (all dates), or "YYYYMMDD" (e.g., "20251125", "20251201")
+    
     # Weather Settings
-    # Rain Modes: "none", "constant", "5mm", "10mm", "20mm", "30mm"
+    # Rain Modes: "none", "constant", "5mm", "10mm", "20mm", "30mm", "50mm"
     # All modes provide constant rain across the globe (same intensity everywhere below cloud base)
-    RAIN_MODE = "20mm"  # Options: "none", "constant", "5mm", "10mm", "20mm", "30mm"
+    RAIN_MODE = "none"  # Options: "none", "constant", "5mm", "10mm", "20mm", "30mm", "50mm"
     RAIN_INTENSITY_MMPH = 0  # mm/hr (used only for "constant" mode)
     
     # Wind Settings
@@ -60,6 +66,10 @@ def main():
     print(f"{'='*60}")
     print(f"Yield: {YIELD_KT:,} kt ({YIELD_KT/1000:.1f} Mt)")
     print(f"Origin: ({ORIGIN_LAT}, {ORIGIN_LON})")
+    if GFS_DATE:
+        print(f"GFS Data Date: {GFS_DATE}")
+    else:
+        print(f"GFS Data Date: All available dates")
     
     # Calculate expected cloud dimensions (matching actual implementation)
     # Based on Tsar Bomba observations: Height ~64 km, Top width ~100 km, Base width ~40 km
@@ -103,7 +113,8 @@ def main():
         wind_direction=WIND_DIRECTION,
         wind_mode=WIND_MODE if not USE_REAL_WIND else "realtime",
         use_real_wind=USE_REAL_WIND,
-        use_real_rain=False  # No longer used - API removed
+        use_real_rain=False,  # No longer used - API removed
+        gfs_date=GFS_DATE  # Optional date filter for GFS data
     )
 
     # 2. run
@@ -138,16 +149,58 @@ def main():
     # Plot 4: Modern World Map with proper geographic projection
     mapper.plot_world_map_deposition(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_world_map)
     
-    # Plot 5: Time-lapse maps showing deposition progression
-    print("\nGenerating time-lapse deposition maps...")
+    # Plot 5: Time-lapse maps showing deposition progression (static images)
+    print("\nGenerating time-lapse deposition maps (static images)...")
+    
+    # Static images at specific time intervals: 2, 6, 12, 24 hours
+    time_intervals_hours = [2, 6, 12, 24]
+    
     mapper.plot_time_lapse_deposition(
         sim.particle_snapshots, 
         ORIGIN_LAT, 
         ORIGIN_LON,
-        time_intervals_hours=[2, 6, 12, 24, 48],
+        time_intervals_hours=time_intervals_hours,
         output_dir=output_dir,
-        prefix=prefix
+        prefix=prefix,
+        use_fixed_extent=False,  # Each frame uses its own extent
+        animation_mode=False  # Static images
     )
+    
+    # Plot 6: Generate animation frames (separate from static images)
+    print("\nGenerating animation frames (every 10 minutes, fixed grid)...")
+    
+    # Generate frames every 10 minutes for smooth 60fps animation
+    # This creates 144 frames (24 hours * 6 frames per hour)
+    max_time_hours = 24.0
+    animation_intervals_10min = [i * 10.0 / 60.0 for i in range(1, int(max_time_hours * 6) + 1)]  # Every 10 minutes
+    # Limit to 24 hours
+    animation_intervals_10min = [t for t in animation_intervals_10min if t <= max_time_hours]
+    
+    print(f"Generating {len(animation_intervals_10min)} animation frames...")
+    
+    animation_frame_files = mapper.plot_time_lapse_deposition(
+        sim.particle_snapshots, 
+        ORIGIN_LAT, 
+        ORIGIN_LON,
+        time_intervals_hours=animation_intervals_10min,
+        output_dir=output_dir,
+        prefix=prefix,
+        use_fixed_extent=True,  # Use fixed map extent for consistent animation
+        animation_mode=True  # Mark as animation frames
+    )
+    
+    # Create animation from frames at 60fps
+    if animation_frame_files:
+        print("\nCreating deposition animation (60fps)...")
+        animation_file = mapper.create_deposition_animation(
+            animation_frame_files,
+            output_dir=output_dir,
+            prefix=prefix,
+            timestamp=timestamp,
+            fps=60  # 60fps for smooth animation
+        )
+        if animation_file:
+            print(f"Animation saved: {animation_file}")
     
     # 4. Print Deposition Statistics
     sim.print_deposition_statistics()
