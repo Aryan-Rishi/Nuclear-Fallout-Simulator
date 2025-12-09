@@ -32,8 +32,8 @@ def main():
     # 1. Setup
     sim = FalloutSimulation(YIELD_KT, ORIGIN_LAT, ORIGIN_LON, num_particles=2000)
     
-    # 2. Run (save snapshots every 1 step to capture all intermediate states)
-    sim.run(snapshot_interval=1)
+    # 2. Run (save snapshots every 10 steps = every 10 minutes)
+    sim.run(snapshot_interval=10)
     
     # 3. Visualize
     mapper = GridMapper()
@@ -48,10 +48,10 @@ def main():
     # mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON)
     
     # Plot 4: Geographic maps at 5 different time points (2D maps)
-    # mapper.plot_geographic_snapshots(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, num_snapshots=5)
+    mapper.plot_geographic_snapshots(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, num_snapshots=5)
     
     # Plot 5: NEW - 3D geographic maps showing altitude over time
-    mapper.plot_3d_geographic_snapshots(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, num_snapshots=5)
+    # mapper.plot_3d_geographic_snapshots(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, num_snapshots=5)
 
 if __name__ == "__main__":
     main()

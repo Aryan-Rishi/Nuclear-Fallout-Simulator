@@ -408,111 +408,256 @@ class GridMapper:
         plt.close()
 
     def plot_geographic_snapshots(self, snapshots, origin_lat, origin_lon, num_snapshots=5):
-        """
-        Creates geographic map visualizations at different time steps.
-        
-        Args:
-            snapshots: List of particle state snapshots from simulation
-            origin_lat: Original explosion latitude
-            origin_lon: Original explosion longitude
-            num_snapshots: Number of time snapshots to generate (default 5)
-        """
-        # Check dependencies
-        if not CARTOPY_AVAILABLE:
-            print("Cartopy not available. Install with: conda install -c conda-forge cartopy")
-            return
-        
-        if not snapshots:
-            print("No snapshots available for geographic visualization.")
-            return
-        
-        # Suppress known cartopy warnings
         import warnings
-        from scipy.stats import gaussian_kde
         warnings.filterwarnings('ignore', category=RuntimeWarning, module='shapely')
         
         print(f"\n=== Creating {num_snapshots} Geographic Map Snapshots ===")
         
-        # Select evenly spaced snapshots
-        total = len(snapshots)
-        indices = list(range(total)) if total <= num_snapshots else np.linspace(0, total-1, num_snapshots, dtype=int)
+        # Select snapshots to show gradual movement from origin
+        # Prioritize early snapshots where movement is most visible
+        if len(snapshots) <= num_snapshots:
+            indices = list(range(len(snapshots)))
+        else:
+            # Strategy: Select snapshots from early phase where particles are actively moving
+            # Use a weighted selection that favors early times
+            times = np.array([snap['time'] for snap in snapshots])
+            total_time = times[-1] - times[0]
+            
+            # Select snapshots across the full simulation time, with more weight on early phase
+            # Use a combination: first 3 snapshots from early phase, last 2 from later phase
+            # This ensures we see both early movement and later deposition
+            
+            # Find snapshots in early phase (first 30% of time)
+            early_time_end = times[0] + total_time * 0.3
+            early_mask = times <= early_time_end
+            early_indices = np.where(early_mask)[0]
+            
+            # Find snapshots in later phase (remaining time)
+            late_mask = times > early_time_end
+            late_indices = np.where(late_mask)[0]
+            
+            indices = []
+            seen = set()
+            
+            # Select first 3 snapshots from early phase (logarithmic spacing for gradual movement)
+            if len(early_indices) >= 3:
+                log_start = np.log(1)
+                log_end = np.log(len(early_indices))
+                log_spacing = np.linspace(log_start, log_end, 3)
+                for log_val in log_spacing:
+                    idx = early_indices[int(np.exp(log_val)) - 1]
+                    if idx not in seen:
+                        indices.append(idx)
+                        seen.add(idx)
+            else:
+                # Not enough early snapshots, use all of them
+                for idx in early_indices:
+                    if idx not in seen:
+                        indices.append(idx)
+                        seen.add(idx)
+            
+            # Select remaining snapshots from later phase (evenly spaced)
+            remaining = num_snapshots - len(indices)
+            if remaining > 0 and len(late_indices) > 0:
+                if len(late_indices) >= remaining:
+                    late_selected = np.linspace(0, len(late_indices)-1, remaining, dtype=int)
+                    for i in late_selected:
+                        idx = late_indices[i]
+                        if idx not in seen:
+                            indices.append(idx)
+                            seen.add(idx)
+                else:
+                    # Not enough late snapshots, use all of them
+                    for idx in late_indices:
+                        if idx not in seen:
+                            indices.append(idx)
+                            seen.add(idx)
+            
+            # Always ensure we have the first snapshot (t=0) and last snapshot
+            if 0 not in indices:
+                indices.insert(0, 0)
+            if len(snapshots) > 0 and (len(snapshots) - 1) not in indices:
+                indices.append(len(snapshots) - 1)
+            
+            # Remove duplicates and sort, then trim to requested number
+            indices = sorted(list(set(indices)))[:num_snapshots]
         
-        # Calculate global max weight across all snapshots for consistent color scale
+        # Debug: Print which snapshots we're using with position info
+        print(f"  Selected {len(indices)} snapshots from {len(snapshots)} total (prioritizing early movement):")
+        for i, idx in enumerate(indices):
+            if idx < len(snapshots):
+                snap = snapshots[idx]
+                valid_lons = snap['lons'][np.isfinite(snap['lons'])]
+                valid_lats = snap['lats'][np.isfinite(snap['lats'])]
+                if len(valid_lons) > 0:
+                    lon_center = (valid_lons.min() + valid_lons.max()) / 2
+                    lat_center = (valid_lats.min() + valid_lats.max()) / 2
+                    print(f"    Snapshot {i+1}: idx={idx}, step={snap['step']}, t={snap['time']/3600:.2f}h, "
+                          f"center=({lon_center:.2f}°, {lat_center:.2f}°), active={snap['airborne_count']}")
+                else:
+                    print(f"    Snapshot {i+1}: idx={idx}, step={snap['step']}, t={snap['time']/3600:.2f}h, active={snap['airborne_count']}")
+        
         print("  Calculating global weight scale...")
-        global_max_weight = 0
-        for idx in indices:
-            snap = snapshots[idx]
-            weights = self._calculate_particle_weights(snap['lons'], snap['lats'])
-            global_max_weight = max(global_max_weight, weights.max() if len(weights) > 0 else 0)
+        weight_maxes = [self._calculate_particle_weights(snapshots[idx]['lons'], snapshots[idx]['lats']).max() if len(snapshots[idx]['lons']) > 0 else 0 for idx in indices]
+        global_max_weight = max(weight_maxes) if weight_maxes else 0
+        # Set maximum weight to 2.0 for colorbar scaling
+        global_max_weight = 2.0
+        print(f"  Global max weight: {global_max_weight:.4f} (fixed at 2.0)")
         
-        print(f"  Global max weight: {global_max_weight:.4f}")
-        
-        # Create regional boundaries feature once (reusable)
-        uk_regions = cfeature.NaturalEarthFeature(
-            category='cultural', name='admin_1_states_provinces_lines',
-            scale='50m', facecolor='none'
-        )
+        uk_regions = cfeature.NaturalEarthFeature(category='cultural', name='admin_1_states_provinces_lines', scale='50m', facecolor='none')
         
         for plot_num, idx in enumerate(indices):
-            # Extract snapshot data
+            if idx >= len(snapshots):
+                print(f"  Warning: Snapshot index {idx} out of range (max: {len(snapshots)-1}), skipping...")
+                continue
+                
             snap = snapshots[idx]
-            lons, lats = snap['lons'], snap['lats']
+            # Make sure we're using a fresh copy of the snapshot data
+            lons = np.array(snap['lons'])  # Create new array to ensure we have the right data
+            lats = np.array(snap['lats'])
             time_hours = snap['time'] / 3600
+            active = np.array(snap['active'])
             
-            # Setup figure and map projection
+            # Verify this snapshot is different from the previous one and show progression
+            if plot_num > 0:
+                prev_idx = indices[plot_num-1]
+                if prev_idx < len(snapshots):
+                    prev_snap = snapshots[prev_idx]
+                    # Check if positions are actually different
+                    if len(lons) == len(prev_snap['lons']):
+                        lon_diff = np.abs(lons - prev_snap['lons'])
+                        lat_diff = np.abs(lats - prev_snap['lats'])
+                        max_lon_diff = np.max(lon_diff[np.isfinite(lon_diff)]) if np.any(np.isfinite(lon_diff)) else 0
+                        max_lat_diff = np.max(lat_diff[np.isfinite(lat_diff)]) if np.any(np.isfinite(lat_diff)) else 0
+                        mean_lon_diff = np.mean(lon_diff[np.isfinite(lon_diff)]) if np.any(np.isfinite(lon_diff)) else 0
+                        mean_lat_diff = np.mean(lat_diff[np.isfinite(lat_diff)]) if np.any(np.isfinite(lat_diff)) else 0
+                        
+                        # Calculate center positions for comparison
+                        prev_valid_lons = prev_snap['lons'][np.isfinite(prev_snap['lons'])]
+                        prev_valid_lats = prev_snap['lats'][np.isfinite(prev_snap['lats'])]
+                        if len(prev_valid_lons) > 0 and len(valid_lons) > 0:
+                            prev_lon_center = (prev_valid_lons.min() + prev_valid_lons.max()) / 2
+                            prev_lat_center = (prev_valid_lats.min() + prev_valid_lats.max()) / 2
+                            lon_center = (valid_lons.min() + valid_lons.max()) / 2
+                            lat_center = (valid_lats.min() + valid_lats.max()) / 2
+                            center_moved_lon = lon_center - prev_lon_center
+                            center_moved_lat = lat_center - prev_lat_center
+                            
+                            print(f"  Snapshot {plot_num+1} progression: center moved ({center_moved_lon:+.3f}°, {center_moved_lat:+.3f}°), "
+                                  f"mean particle movement: ({mean_lon_diff:.3f}°, {mean_lat_diff:.3f}°)")
+                        
+                        if max_lon_diff < 1e-6 and max_lat_diff < 1e-6:
+                            print(f"  WARNING: Snapshot {plot_num+1} has identical positions to previous snapshot!")
+                        elif max_lon_diff < 0.01 and max_lat_diff < 0.01:
+                            print(f"  WARNING: Snapshot {plot_num+1} shows very little movement (max diff: {max_lon_diff:.6f}°, {max_lat_diff:.6f}°)")
+            
+            # Debug: Print snapshot info with comparison to previous
+            valid_lons = lons[np.isfinite(lons)]
+            valid_lats = lats[np.isfinite(lats)]
+            if len(valid_lons) > 0 and len(valid_lats) > 0:
+                lon_range = f"[{valid_lons.min():.2f}, {valid_lons.max():.2f}]"
+                lat_range = f"[{valid_lats.min():.2f}, {valid_lats.max():.2f}]"
+                lon_span = valid_lons.max() - valid_lons.min()
+                lat_span = valid_lats.max() - valid_lats.min()
+                lon_center = (valid_lons.min() + valid_lons.max()) / 2
+                lat_center = (valid_lats.min() + valid_lats.max()) / 2
+                
+                # Compare to previous snapshot if available
+                if plot_num > 0 and indices[plot_num-1] < len(snapshots):
+                    prev_snap = snapshots[indices[plot_num-1]]
+                    prev_valid_lons = prev_snap['lons'][np.isfinite(prev_snap['lons'])]
+                    prev_valid_lats = prev_snap['lats'][np.isfinite(prev_snap['lats'])]
+                    if len(prev_valid_lons) > 0:
+                        prev_lon_center = (prev_valid_lons.min() + prev_valid_lons.max()) / 2
+                        prev_lat_center = (prev_valid_lats.min() + prev_valid_lats.max()) / 2
+                        lon_moved = lon_center - prev_lon_center
+                        lat_moved = lat_center - prev_lat_center
+                        print(f"  Snapshot {plot_num+1}/{len(indices)} (idx {idx}, step {snap['step']}): t={time_hours:.2f}h, "
+                              f"particles: {len(lons)}, active: {snap['airborne_count']}, "
+                              f"center: ({lon_center:.2f}°, {lat_center:.2f}°), "
+                              f"moved: ({lon_moved:+.3f}°, {lat_moved:+.3f}°) from previous")
+                    else:
+                        print(f"  Snapshot {plot_num+1}/{len(indices)} (idx {idx}, step {snap['step']}): t={time_hours:.2f}h, "
+                              f"particles: {len(lons)}, active: {snap['airborne_count']}, "
+                              f"lon: {lon_range}, lat: {lat_range}")
+                else:
+                    print(f"  Snapshot {plot_num+1}/{len(indices)} (idx {idx}, step {snap['step']}): t={time_hours:.2f}h, "
+                          f"particles: {len(lons)}, active: {snap['airborne_count']}, "
+                          f"lon: {lon_range} (span: {lon_span:.2f}°), "
+                          f"lat: {lat_range} (span: {lat_span:.2f}°)")
+            else:
+                print(f"  Snapshot {plot_num+1}/{len(indices)} (idx {idx}, step {snap['step']}): t={time_hours:.2f}h, "
+                      f"particles: {len(lons)}, active: {snap['airborne_count']}, "
+                      f"WARNING: All coordinates are NaN/Inf!")
+            
+            # Filter out NaN and Inf values
+            valid_mask = np.isfinite(lons) & np.isfinite(lats)
+            if np.sum(valid_mask) == 0:
+                print(f"  Warning: No valid particles in snapshot {idx}, skipping...")
+                continue
+            
+            # Show all valid particles (both active and deposited) at this snapshot time
+            lons_valid = lons[valid_mask]
+            lats_valid = lats[valid_mask]
+            active_valid = active[valid_mask] if len(active) == len(valid_mask) else np.ones(len(lons_valid), dtype=bool)
+            
+            # Calculate extent including both particles and origin
+            lon_min, lon_max = lons_valid.min(), lons_valid.max()
+            lat_min, lat_max = lats_valid.min(), lats_valid.max()
+            
+            # Always include origin in extent to show movement relative to starting point
+            lon_min = min(lon_min, origin_lon)
+            lon_max = max(lon_max, origin_lon)
+            lat_min = min(lat_min, origin_lat)
+            lat_max = max(lat_max, origin_lat)
+            
+            # Fallback to origin if extent is invalid
+            if not (np.isfinite(lon_min) and np.isfinite(lon_max) and 
+                    np.isfinite(lat_min) and np.isfinite(lat_max)):
+                lon_min, lon_max = origin_lon - 5, origin_lon + 5
+                lat_min, lat_max = origin_lat - 5, origin_lat + 5
+            
             fig, ax = plt.subplots(figsize=(12, 10), subplot_kw={'projection': ccrs.PlateCarree()})
-            
-            # Set map extent with 2-degree padding around particles
             padding = 2
-            ax.set_extent([
-                lons.min() - padding, lons.max() + padding,
-                lats.min() - padding, lats.max() + padding
-            ], crs=ccrs.PlateCarree())
+            ax.set_extent([lon_min - padding, lon_max + padding, lat_min - padding, lat_max + padding], crs=ccrs.PlateCarree())
             
-            # Add base map features
             ax.add_feature(cfeature.LAND, facecolor='white', alpha=0.5, zorder=0)
             ax.add_feature(cfeature.OCEAN, facecolor='#4A90E2', alpha=0.5, zorder=0)
             ax.add_feature(cfeature.COASTLINE, linewidth=0.8, edgecolor='black', zorder=2)
             ax.add_feature(cfeature.BORDERS, linewidth=0.5, edgecolor='gray', linestyle=':', zorder=2)
             ax.add_feature(uk_regions, linewidth=0.3, edgecolor='#888888', linestyle=':', alpha=0.7, zorder=2)
             
-            # Add gridlines
             gridlines = ax.gridlines(draw_labels=True, linewidth=0.5, color='gray', alpha=0.5, linestyle='--')
             gridlines.top_labels = gridlines.right_labels = False
             
-            # Calculate particle weights using kernel density estimation
-            weights = self._calculate_particle_weights(lons, lats)
+            # Plot all particles at this snapshot time
+            weights = self._calculate_particle_weights(lons_valid, lats_valid)
             
-            # Plot particles as scatter with CONSISTENT color scale
-            scatter = ax.scatter(
-                lons, lats, c=weights, cmap='YlOrRd',
-                transform=ccrs.PlateCarree(), alpha=0.6, s=20,
-                vmin=0, vmax=global_max_weight,  # Use global max for all plots
-                zorder=10
-            )
+            # Plot all particles (showing their positions at this specific time)
+            scatter = ax.scatter(lons_valid, lats_valid, c=weights, cmap='YlOrRd', 
+                               transform=ccrs.PlateCarree(), alpha=0.6, s=20,
+                               vmin=0, vmax=global_max_weight, zorder=10,
+                               edgecolors='none')
             
-            # Add colorbar and labels
-            plt.colorbar(scatter, ax=ax, pad=0.05, shrink=0.8, label='Particle Weight')
-            ax.set_title(f"Particle Distribution at t={time_hours:.2f} hours", 
-                        fontsize=14, fontweight='bold', pad=15)
+            # Add colorbar if we have particles to plot
+            if scatter is not None:
+                plt.colorbar(scatter, ax=ax, pad=0.05, shrink=0.8, label='Particle Weight')
+            ax.set_title(f"Particle Distribution at t={time_hours:.2f} hours\n(Relative to Origin)", fontsize=14, fontweight='bold', pad=15)
             
-            # Add statistics box
-            stats = f"Airborne: {snap['airborne_count']}\nDeposited: {len(lats) - snap['airborne_count']}"
-            ax.text(0.02, 0.98, stats, transform=ax.transAxes, fontsize=11,
-                   verticalalignment='top', zorder=11, fontweight='bold',
-                   bbox=dict(boxstyle='round', facecolor='white', alpha=0.9, 
-                            edgecolor='gray', linewidth=1.5))
+            # Calculate deposited count from original data (before filtering)
+            total_particles = len(snap['lats'])
+            deposited_count = total_particles - snap['airborne_count']
+            stats = f"Airborne: {snap['airborne_count']}\nDeposited: {deposited_count}"
+            ax.text(0.02, 0.98, stats, transform=ax.transAxes, fontsize=11, verticalalignment='top', zorder=11, fontweight='bold', bbox=dict(boxstyle='round', facecolor='white', alpha=0.9, edgecolor='gray', linewidth=1.5))
             
-            # Set white backgrounds
-            fig.patch.set_facecolor('white')
-            ax.patch.set_facecolor('white')
+            for patch in [fig.patch, ax.patch]:
+                patch.set_facecolor('white')
             ax.set_facecolor('white')
             ax.set_frame_on(True)
             
-            # Save figure
             filename = f"geographic_map_t{plot_num+1}_of_{num_snapshots}.png"
             plt.savefig(filename, dpi=200, bbox_inches='tight', facecolor='white')
-            print(f"  Saved: {filename} (t={time_hours:.2f}h, particles: {len(lons)})")
+            print(f"  Saved: {filename} (t={time_hours:.2f}h, particles: {len(lons_valid)})")
             plt.close(fig)
         
         print(f"Geographic map snapshots complete!\n")
@@ -567,6 +712,9 @@ class GridMapper:
             global_max_alt = max(global_max_alt, snap['alts'].max() if len(snap['alts']) > 0 else 0)
             all_lons.extend(snap['lons'])
             all_lats.extend(snap['lats'])
+        
+        # Set maximum weight to 2.0 for colorbar scaling
+        global_max_weight = 2.0
             
         # Add padding to view bounds
         padding = 2.0
