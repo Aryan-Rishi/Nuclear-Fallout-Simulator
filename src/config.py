@@ -6,6 +6,10 @@ PARTICLE_DENSITY = 2500.0  # kg/m^3 (typical for soil/ash)
 GRAVITY = 9.81  # m/s^2
 DRAG_COEFFICIENT = 0.002  # atmospheric drag coefficient (1/s)
 DEFAULT_YIELD_KT = 10.0  # kilotons
+# Earth's rotation rate (rad/s)
+# Reference: Holton (2004) "An Introduction to Dynamic Meteorology", Ch. 1
+# Ω = 2π / (24 * 3600) ≈ 7.292 × 10^-5 rad/s
+OMEGA_EARTH = 7.292115e-5  # rad/s (Earth's angular velocity)
 
 # radioactive decay constants
 # a(t) = a0 * exp(-lambda * t)

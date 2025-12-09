@@ -17,6 +17,7 @@ from src.config import (
     CROSS_WIND_ENHANCEMENT,
     SPATIAL_WIND_VARIATION,
     WIND_SPATIAL_SCALE,
+    OMEGA_EARTH,
 )
 
 
@@ -270,6 +271,9 @@ class ParticleManager:
         decay_factor = np.exp(-dt / tau_decay)
         self.vx[active_indices] *= decay_factor
         self.vy[active_indices] *= decay_factor
+        
+        # NOTE: Coriolis effect will be applied later to the total velocity (particle + wind)
+        # and accumulated in self.vx/vy so it persists across time steps
 
         # === STEP 2: Wind Advection (Get wind vectors first for turbulence calculation) ===
         # Get altitude array first (needed for wind and turbulence)
@@ -378,6 +382,67 @@ class ParticleManager:
         # Wind values come directly from API/model - use them directly
         u_total = self.vx[active_indices] + u_wind + turbulence_u
         v_total = self.vy[active_indices] + v_wind + turbulence_v
+
+        # === STEP 5: Coriolis Effect (Earth's Rotation) ===
+        # The Coriolis effect causes particles to be deflected due to Earth's rotation
+        # Reference: Holton (2004) "An Introduction to Dynamic Meteorology", Ch. 1 & 2
+        # - In Northern Hemisphere: deflection to the right (clockwise)
+        # - In Southern Hemisphere: deflection to the left (counter-clockwise)
+        # - Zero at equator, maximum at poles
+        #
+        # CRITICAL DISTINCTION:
+        # - GFS wind data ALREADY includes Coriolis effects in the wind patterns (westerlies, etc.)
+        # - Therefore, we should NOT apply Coriolis to the wind component (u_wind, v_wind)
+        # - We SHOULD apply Coriolis to the particle's ADDITIONAL velocities:
+        #   * Blast momentum (self.vx, self.vy)
+        #   * Turbulence (turbulence_u, turbulence_v)
+        #
+        # This follows the standard approach in Lagrangian Particle Dispersion Models (LPDMs)
+        # like FLEXPART and HYSPLIT, where Coriolis is applied only to non-wind velocity components.
+        #
+        # Coriolis parameter: f = 2 * Ω * sin(latitude)
+        # Coriolis acceleration:
+        #   a_east = f * v_north  (deflection in east-west direction)
+        #   a_north = -f * v_east  (deflection in north-south direction)
+        #
+        # Where:
+        #   Ω = 7.292 × 10^-5 rad/s (Earth's rotation rate)
+        #   v_east = particle's own velocity (blast + turbulence), NOT including wind
+        #   v_north = particle's own velocity (blast + turbulence), NOT including wind
+        
+        current_lats_rad = np.radians(self.lats[active_indices])
+        f_coriolis = 2.0 * OMEGA_EARTH * np.sin(current_lats_rad)  # Coriolis parameter (1/s)
+        
+        # Calculate particle's own velocity (blast momentum + turbulence), excluding wind
+        # This is the velocity component that needs Coriolis correction
+        u_particle = self.vx[active_indices] + turbulence_u  # Particle's own eastward velocity
+        v_particle = self.vy[active_indices] + turbulence_v  # Particle's own northward velocity
+        
+        # Apply Coriolis acceleration ONLY to the particle's own velocity components
+        # Positive f in Northern Hemisphere → rightward deflection
+        # Negative f in Southern Hemisphere → leftward deflection
+        # 
+        # Coriolis acceleration components:
+        #   a_east = f * v_north  (eastward acceleration for northward motion)
+        #   a_north = -f * u_east  (southward acceleration for eastward motion)
+        # 
+        # Velocity change per time step:
+        #   du_coriolis = f * v_particle * dt  (eastward deflection for northward motion)
+        #   dv_coriolis = -f * u_particle * dt  (southward deflection for eastward motion)
+        du_coriolis = f_coriolis * v_particle * dt  # Eastward deflection (m/s)
+        dv_coriolis = -f_coriolis * u_particle * dt  # Northward deflection (m/s)
+        
+        # CRITICAL: Apply Coriolis effect to the particle's stored velocity (blast momentum)
+        # This ensures the Coriolis deflection accumulates in the particle's state
+        # The turbulence component is recalculated each step, so Coriolis on turbulence
+        # is applied implicitly through the updated blast momentum
+        self.vx[active_indices] += du_coriolis
+        self.vy[active_indices] += dv_coriolis
+        
+        # Update total velocities with Coriolis effect for position integration
+        # Note: u_wind and v_wind are NOT modified (they already include Coriolis effects)
+        u_total = u_total + du_coriolis
+        v_total = v_total + dv_coriolis
 
         # vertical physics (stokes' law)
         diams = self.diameters[active_indices]

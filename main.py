@@ -133,23 +133,15 @@ def main():
     
     # Format: PREFIX_TIMESTAMP_INDEX_NAME.png
     f_airborne = os.path.join(output_dir, f"{prefix}_{timestamp}_01_airborne_over_time.png")
-    f_positions = os.path.join(output_dir, f"{prefix}_{timestamp}_02_particle_positions.png")
-    f_3d_time = os.path.join(output_dir, f"{prefix}_{timestamp}_03_3d_evolution.png")
-    f_world_map = os.path.join(output_dir, f"{prefix}_{timestamp}_04_world_map.png")
+    f_world_map = os.path.join(output_dir, f"{prefix}_{timestamp}_02_world_map.png")
     
     # Plot 1: Airborne particles over time
     mapper.plot_airborne_over_time(sim.time_history, sim.airborne_history, filename=f_airborne)
     
-    # Plot 2: Spatial distribution of all particles (2D)
-    mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_positions)
-    
-    # Plot 3: 3D time evolution showing particles falling over time
-    mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, filename=f_3d_time)
-    
-    # Plot 4: Modern World Map with proper geographic projection
+    # Plot 2: Modern World Map with proper geographic projection
     mapper.plot_world_map_deposition(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_world_map)
     
-    # Plot 5: Time-lapse maps showing deposition progression (static images)
+    # Plot 3: Time-lapse maps showing deposition progression (static images)
     print("\nGenerating time-lapse deposition maps (static images)...")
     
     # Static images at specific time intervals: 2, 6, 12, 24 hours
@@ -166,41 +158,57 @@ def main():
         animation_mode=False  # Static images
     )
     
-    # Plot 6: Generate animation frames (separate from static images)
-    print("\nGenerating animation frames (every 10 minutes, fixed grid)...")
+    # Plot 4: Generate animation frames (separate from static images)
+    # COMMENTED OUT: Animation frame generation and GIF creation for world map deposition
+    # print("\nGenerating animation frames (every 10 minutes, fixed grid)...")
+    # 
+    # # Generate frames every 10 minutes for smooth 60fps animation
+    # # This creates 144 frames (24 hours * 6 frames per hour)
+    # max_time_hours = 24.0
+    # animation_intervals_10min = [i * 10.0 / 60.0 for i in range(1, int(max_time_hours * 6) + 1)]  # Every 10 minutes
+    # # Limit to 24 hours
+    # animation_intervals_10min = [t for t in animation_intervals_10min if t <= max_time_hours]
+    # 
+    # print(f"Generating {len(animation_intervals_10min)} animation frames...")
+    # 
+    # animation_frame_files = mapper.plot_time_lapse_deposition(
+    #     sim.particle_snapshots, 
+    #     ORIGIN_LAT, 
+    #     ORIGIN_LON,
+    #     time_intervals_hours=animation_intervals_10min,
+    #     output_dir=output_dir,
+    #     prefix=prefix,
+    #     use_fixed_extent=True,  # Use fixed map extent for consistent animation
+    #     animation_mode=True  # Mark as animation frames
+    # )
+    # 
+    # # Create animation from frames at 60fps
+    # if animation_frame_files:
+    #     print("\nCreating deposition animation (60fps)...")
+    #     animation_file = mapper.create_deposition_animation(
+    #         animation_frame_files,
+    #         output_dir=output_dir,
+    #         prefix=prefix,
+    #         timestamp=timestamp,
+    #         fps=60,  # 60fps for smooth animation
+    #         delete_frames_after_animation=True  # Delete individual frames after GIF creation
+    #     )
+    #     if animation_file:
+    #         print(f"Animation saved: {animation_file}")
     
-    # Generate frames every 10 minutes for smooth 60fps animation
-    # This creates 144 frames (24 hours * 6 frames per hour)
-    max_time_hours = 24.0
-    animation_intervals_10min = [i * 10.0 / 60.0 for i in range(1, int(max_time_hours * 6) + 1)]  # Every 10 minutes
-    # Limit to 24 hours
-    animation_intervals_10min = [t for t in animation_intervals_10min if t <= max_time_hours]
-    
-    print(f"Generating {len(animation_intervals_10min)} animation frames...")
-    
-    animation_frame_files = mapper.plot_time_lapse_deposition(
-        sim.particle_snapshots, 
-        ORIGIN_LAT, 
+    # Plot 5: Generate 3D perspective map visualization (using same time intervals as world map)
+    # Shows particles falling from high altitude to ground, viewed at 35-degree angle
+    print("\nGenerating 3D perspective map visualization (particles falling from altitude)...")
+    mapper.plot_3d_perspective_animation(
+        sim.particle_snapshots,
+        ORIGIN_LAT,
         ORIGIN_LON,
-        time_intervals_hours=animation_intervals_10min,
+        time_intervals_hours=time_intervals_hours,  # Use same intervals as world map: [2, 6, 12, 24] hours
         output_dir=output_dir,
         prefix=prefix,
-        use_fixed_extent=True,  # Use fixed map extent for consistent animation
-        animation_mode=True  # Mark as animation frames
+        fps=60,
+        format="gif"
     )
-    
-    # Create animation from frames at 60fps
-    if animation_frame_files:
-        print("\nCreating deposition animation (60fps)...")
-        animation_file = mapper.create_deposition_animation(
-            animation_frame_files,
-            output_dir=output_dir,
-            prefix=prefix,
-            timestamp=timestamp,
-            fps=60  # 60fps for smooth animation
-        )
-        if animation_file:
-            print(f"Animation saved: {animation_file}")
     
     # 4. Print Deposition Statistics
     sim.print_deposition_statistics()
