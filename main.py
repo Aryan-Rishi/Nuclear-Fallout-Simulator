@@ -196,18 +196,48 @@ def main():
     #     if animation_file:
     #         print(f"Animation saved: {animation_file}")
     
-    # Plot 5: Generate 3D perspective map visualization (using same time intervals as world map)
+    # Plot 5: Generate 3D perspective map visualization (DISABLED)
     # Shows particles falling from high altitude to ground, viewed at 35-degree angle
-    print("\nGenerating 3D perspective map visualization (particles falling from altitude)...")
-    mapper.plot_3d_perspective_animation(
-        sim.particle_snapshots,
-        ORIGIN_LAT,
-        ORIGIN_LON,
-        time_intervals_hours=time_intervals_hours,  # Use same intervals as world map: [2, 6, 12, 24] hours
+    # print("\nGenerating 3D perspective map visualization (particles falling from altitude)...")
+    # mapper.plot_3d_perspective_animation(
+    #     sim.particle_snapshots,
+    #     ORIGIN_LAT,
+    #     ORIGIN_LON,
+    #     time_intervals_hours=time_intervals_hours,  # Use same intervals as world map: [2, 6, 12, 24] hours
+    #     output_dir=output_dir,
+    #     prefix=prefix,
+    #     fps=60,
+    #     format="gif"
+    # )
+    
+    # Plot 6: New mapping procedures (DISABLED - specific plots removed per user request)
+    # print("\n=== Generating New Mapping Visualizations ===")
+    
+    # Basic deposition map (DISABLED)
+    # f_deposition = os.path.join(output_dir, f"{prefix}_{timestamp}_03_deposition.png")
+    # mapper.plot_deposition(sim.particles, filename=f_deposition)
+    
+    # 2D particle positions (DISABLED)
+    # f_positions_2d = os.path.join(output_dir, f"{prefix}_{timestamp}_04_particle_positions_2d.png")
+    # mapper.plot_particle_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_positions_2d)
+    
+    # 3D particle positions (DISABLED)
+    # f_positions_3d = os.path.join(output_dir, f"{prefix}_{timestamp}_05_particle_positions_3d.png")
+    # mapper.plot_3d_positions(sim.particles, ORIGIN_LAT, ORIGIN_LON, filename=f_positions_3d)
+    
+    # 3D time evolution (DISABLED)
+    # f_time_evolution = os.path.join(output_dir, f"{prefix}_{timestamp}_06_particle_positions_3d_time_evolution.png")
+    # mapper.plot_3d_time_evolution(sim.particle_snapshots, ORIGIN_LAT, ORIGIN_LON, filename=f_time_evolution)
+    
+    # 3D geographic snapshots
+    print("\nGenerating 3D geographic snapshots...")
+    mapper.plot_3d_geographic_snapshots(
+        sim.particle_snapshots, 
+        ORIGIN_LAT, 
+        ORIGIN_LON, 
+        num_snapshots=5,
         output_dir=output_dir,
-        prefix=prefix,
-        fps=60,
-        format="gif"
+        prefix=f"{prefix}_{timestamp}_geographic_3d"
     )
     
     # 4. Print Deposition Statistics

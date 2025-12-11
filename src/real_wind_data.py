@@ -6,7 +6,6 @@ import numpy as np
 from typing import Tuple, Optional
 from datetime import datetime
 import os
-from src.climatological_wind import ClimatologicalWindProfile
 
 # Try to import GFS data reader
 try:
@@ -39,9 +38,6 @@ class RealWindData:
         self.origin_lon = origin_lon
         self.gfs_data_dir = gfs_data_dir
         self.gfs_date = gfs_date
-        
-        # Initialize climatological wind profile model for altitudes above 16 km
-        self.clim_wind = ClimatologicalWindProfile()
         
         # Load GFS data
         self.gfs_data = None

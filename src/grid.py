@@ -13,6 +13,13 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 from matplotlib.collections import LineCollection, PolyCollection
 
+# Try to import scipy for particle weight calculation
+try:
+    from scipy.stats import gaussian_kde
+    SCIPY_AVAILABLE = True
+except ImportError:
+    SCIPY_AVAILABLE = False
+
 # Try to import imageio for animation creation
 try:
     import imageio
@@ -35,54 +42,6 @@ class GridMapper:
     def __init__(self):
         pass
 
-    def plot_deposition(self, particle_manager, filename="fallout_map.png"):
-        """
-        plots a scatter map of deposited particles colored by their radioactivity.
-        """
-        lats = particle_manager.lats
-        lons = particle_manager.lons
-        active = particle_manager.active
-        activity = particle_manager.activity
-        
-        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        deposited_mask = ~active
-
-        if np.sum(deposited_mask) == 0:
-            print("no deposition to plot yet.")
-            return
-
-        plt.figure(figsize=(12, 10))
-        
-        activities_plotted = activity[deposited_mask]
-        
-        scatter = plt.scatter(
-            lons[deposited_mask],
-            lats[deposited_mask],
-            c=activities_plotted,
-            cmap='hot_r',
-            s=10,
-            alpha=0.7,
-            label="fallout (deposited)",
-            edgecolors='none'
-        )
-        
-        cbar = plt.colorbar(scatter)
-        cbar.set_label('radioactivity (becquerels)', rotation=270, labelpad=15)
-
-        plt.scatter(
-            lons[active], lats[active], c="blue", s=1, alpha=0.1, label="airborne"
-        )
-
-        plt.title(f"nuclear fallout deposition map (radioactivity)\ngenerated: {timestamp}", fontsize=14)
-        plt.xlabel("longitude")
-        plt.ylabel("latitude")
-        plt.legend(loc='upper right')
-        plt.grid(True, alpha=0.3)
-
-        plt.savefig(filename)
-        print(f"Map saved to {filename}")
-        plt.close()
-
     def plot_world_map_deposition(self, particle_manager, origin_lat, origin_lon, 
                                    filename="fallout_world_map.png"):
         """
@@ -96,8 +55,8 @@ class GridMapper:
             filename: Output filename
         """
         if not CARTOPY_AVAILABLE:
-            print("Cartopy not available. Falling back to standard plot_deposition.")
-            self.plot_deposition(particle_manager, filename)
+            print("Cartopy not available. Cannot create world map visualization.")
+            print("Please install cartopy: pip install cartopy")
             return
         
         lats = particle_manager.lats
@@ -475,7 +434,7 @@ class GridMapper:
             prefix: Filename prefix
             timestamp: Timestamp string for filename (if None, generates new one)
             fps: Frames per second for animation (default: 3)
-            format: Animation format - "gif" or "mp4" (default: "gif")
+            format: Animation format - "gif" (default: "gif")
             delete_frames_after_animation: If True, delete frame files after successful animation creation
         
         Returns:
@@ -522,15 +481,8 @@ class GridMapper:
                 print("Cannot create GIF: imageio or Pillow not available.")
                 print("Install with: pip install imageio OR pip install Pillow")
                 return None
-        elif format.lower() == "mp4":
-            if IMAGEIO_AVAILABLE:
-                animation_file = self._create_mp4_imageio(frame_files_sorted, output_dir, prefix, timestamp, fps)
-            else:
-                print("Cannot create MP4: imageio not available.")
-                print("Install with: pip install imageio[ffmpeg]")
-                return None
         else:
-            print(f"Unsupported animation format: {format}. Use 'gif' or 'mp4'.")
+            print(f"Unsupported animation format: {format}. Use 'gif'.")
             return None
         
         # Delete frame files after successful animation creation if requested
@@ -675,30 +627,6 @@ class GridMapper:
             traceback.print_exc()
             return None
     
-    def _create_mp4_imageio(self, frame_files, output_dir, prefix, timestamp, fps):
-        """Create MP4 using imageio with ffmpeg."""
-        try:
-            animation_file = os.path.join(output_dir, "deposition_animation.mp4")
-            
-            # Read all frames
-            frames = []
-            for frame_file in frame_files:
-                if os.path.exists(frame_file):
-                    frames.append(imageio.imread(frame_file))
-            
-            if not frames:
-                print("No valid frame images found.")
-                return None
-            
-            # Create MP4 (requires ffmpeg)
-            imageio.mimsave(animation_file, frames, fps=fps, codec='libx264', quality=8)
-            print(f"MP4 animation created: {animation_file} ({len(frames)} frames, {fps} fps)")
-            return animation_file
-        except Exception as e:
-            print(f"Error creating MP4 with imageio: {e}")
-            print("Note: MP4 creation requires ffmpeg. Install with: conda install ffmpeg OR brew install ffmpeg")
-            return None
-
     def plot_airborne_over_time(self, time_history, airborne_history, filename="airborne_over_time.png"):
         """
         plots the number of airborne particles over time.
@@ -719,268 +647,6 @@ class GridMapper:
         print(f"airborne time plot saved to {filename}")
         plt.close()
 
-    def plot_3d_positions(self, particle_manager, origin_lat, origin_lon, filename="particle_positions_3d.png"):
-        """
-        Plots particles in 3D space (longitude, latitude, altitude).
-        
-        Args:
-            particle_manager: ParticleManager instance
-            origin_lat: Original explosion latitude
-            origin_lon: Original explosion longitude
-        """
-        lats = particle_manager.lats
-        lons = particle_manager.lons
-        alts = particle_manager.alts
-        active = particle_manager.active
-        
-        # Get timestamp for title
-        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        
-        # Print diagnostic information
-        print("\n=== 3D Particle Distribution Statistics ===")
-        print(f"Altitude range: {np.min(alts):.1f}m to {np.max(alts):.1f}m")
-        print(f"Latitude range: {np.min(lats):.6f}° to {np.max(lats):.6f}°")
-        print(f"Longitude range: {np.min(lons):.6f}° to {np.max(lons):.6f}°")
-        print(f"Deposited particles: {np.sum(~active)}")
-        print(f"Airborne particles: {np.sum(active)}")
-        if np.sum(active) > 0:
-            print(f"Airborne altitude range: {np.min(alts[active]):.1f}m to {np.max(alts[active]):.1f}m")
-        
-        fig = plt.figure(figsize=(14, 10))
-        ax = fig.add_subplot(111, projection='3d')
-        
-        # Plot deposited particles (on ground, alt = 0)
-        deposited_mask = ~active
-        if np.sum(deposited_mask) > 0:
-            ax.scatter(
-                lons[deposited_mask],
-                lats[deposited_mask],
-                alts[deposited_mask],
-                c="red",
-                s=10,
-                alpha=0.6,
-                label=f"Deposited ({np.sum(deposited_mask)})",
-                edgecolors='darkred',
-                linewidths=0.5
-            )
-        
-        # Plot airborne particles
-        if np.sum(active) > 0:
-            ax.scatter(
-                lons[active],
-                lats[active],
-                alts[active],
-                c="blue",
-                s=10,
-                alpha=0.7,
-                label=f"Airborne ({np.sum(active)})",
-                edgecolors='darkblue',
-                linewidths=0.5
-            )
-        
-        # Draw a vertical line from ground to max altitude at explosion origin
-        max_alt = np.max(alts) if len(alts) > 0 else 0
-        if max_alt > 0:
-            ax.plot(
-                [origin_lon, origin_lon],
-                [origin_lat, origin_lat],
-                [0, max_alt],
-                'k--',
-                linewidth=2,
-                alpha=0.5,
-                label=f"Max Cloud Height ({max_alt/1000:.1f} km)"
-            )
-        
-        ax.set_xlabel("Longitude", fontsize=11, labelpad=10)
-        ax.set_ylabel("Latitude", fontsize=11, labelpad=10)
-        ax.set_zlabel("Altitude (m)", fontsize=11, labelpad=10)
-        ax.set_title(f"3D Particle Distribution\nGenerated: {timestamp}", fontsize=14, fontweight='bold', pad=20)
-        
-        # Fix aspect ratio - adjust z-axis scale
-        # Get axis ranges
-        lat_range = np.max(lats) - np.min(lats)
-        lon_range = np.max(lons) - np.min(lons)
-        alt_range = np.max(alts) - np.min(alts)
-        
-        # Convert lat/lon to approximate meters for scaling
-        lat_range_m = lat_range * 111000  # 1 degree lat ≈ 111 km
-        lon_range_m = lon_range * 111000 * np.cos(np.radians(origin_lat))
-        
-        # Set aspect ratio to be more realistic
-        # Add small epsilon to avoid divide-by-zero
-        epsilon = 1e-10
-        max_range = max(lat_range_m, lon_range_m, alt_range) + epsilon
-        
-        # Only set aspect ratio if all dimensions are reasonably sized
-        try:
-            aspect_x = max(lat_range_m / max_range, 0.01)  # Minimum 1% to avoid singularity
-            aspect_y = max(lon_range_m / max_range, 0.01)
-            aspect_z = max(alt_range / max_range, 0.01)
-            
-            # Ensure no dimension is too small compared to others
-            if aspect_x > 0 and aspect_y > 0 and aspect_z > 0:
-                ax.set_box_aspect([aspect_x, aspect_y, aspect_z])
-        except Exception as e:
-            print(f"Note: Could not set custom aspect ratio: {e}")
-            # Let matplotlib use default aspect ratio
-        
-        # Set better viewing angle
-        ax.view_init(elev=25, azim=45)
-        
-        ax.legend(loc='upper left', fontsize=9)
-        ax.grid(True, alpha=0.3)
-        
-        plt.tight_layout()
-        plt.savefig(filename, dpi=150, bbox_inches='tight')
-        print(f"3D particle positions plot saved to {filename}")
-        plt.close()
-
-    def _create_3d_base_map(self, ax, lon_min, lon_max, lat_min, lat_max):
-        """
-        Create a world map base layer in 3D space using cartopy.
-        Renders cartopy map to image and displays on ground plane.
-        
-        Args:
-            ax: 3D matplotlib axes
-            lon_min, lon_max: Longitude bounds
-            lat_min, lat_max: Latitude bounds
-        """
-        if not CARTOPY_AVAILABLE:
-            # Fallback: simple grid lines
-            self._draw_simple_gridlines(ax, lon_min, lon_max, lat_min, lat_max)
-            return
-        
-        # Render cartopy map to image array
-        # Create a temporary figure to render the map
-        temp_fig = plt.figure(figsize=(16, 10), facecolor='#1a1a1a', dpi=100)
-        temp_ax = plt.axes(projection=ccrs.PlateCarree())
-        temp_ax.set_extent([lon_min, lon_max, lat_min, lat_max], crs=ccrs.PlateCarree())
-        temp_ax.set_facecolor('#1a1a1a')
-        
-        # Add modern map features matching 2D world map style
-        temp_ax.add_feature(cfeature.COASTLINE, linewidth=0.8, edgecolor='#4a4a4a', alpha=0.8)
-        temp_ax.add_feature(cfeature.BORDERS, linewidth=0.5, edgecolor='#6a6a6a', alpha=0.6, linestyle='--')
-        temp_ax.add_feature(cfeature.LAND, facecolor='#2d2d2d', alpha=0.7)
-        temp_ax.add_feature(cfeature.OCEAN, facecolor='#1a1a2e', alpha=0.8)
-        
-        # Render to image array
-        temp_fig.canvas.draw()
-        
-        # Get canvas buffer - use compatible method for all backends
-        # Note: get_width_height() returns logical size, but buffer may be at different DPI
-        logical_width, logical_height = temp_fig.canvas.get_width_height()
-        
-        buf = None
-        width = logical_width
-        height = logical_height
-        
-        try:
-            # Try tostring_rgb() first (works on most backends)
-            if hasattr(temp_fig.canvas, 'tostring_rgb'):
-                buf_raw = np.frombuffer(temp_fig.canvas.tostring_rgb(), dtype=np.uint8)
-                # RGB = 3 bytes per pixel
-                num_pixels = len(buf_raw) // 3
-                expected_size = logical_height * logical_width * 3
-                if len(buf_raw) == expected_size:
-                    width, height = logical_width, logical_height
-                    buf = buf_raw.reshape((height, width, 3))
-                else:
-                    # Calculate actual dimensions from buffer size
-                    # Assume width matches logical width (common case)
-                    actual_height = num_pixels // logical_width
-                    if actual_height * logical_width == num_pixels:
-                        width, height = logical_width, actual_height
-                        buf = buf_raw.reshape((height, width, 3))
-                    else:
-                        raise ValueError(f"Buffer size mismatch: got {len(buf_raw)}, expected {expected_size}")
-            else:
-                raise AttributeError("tostring_rgb not available")
-        except (AttributeError, ValueError):
-            try:
-                # Fallback: tostring_argb() and convert ARGB to RGB
-                if not hasattr(temp_fig.canvas, 'tostring_argb'):
-                    raise AttributeError("tostring_argb not available")
-                buf_raw = np.frombuffer(temp_fig.canvas.tostring_argb(), dtype=np.uint8)
-                # ARGB = 4 bytes per pixel
-                num_pixels = len(buf_raw) // 4
-                expected_size_argb = logical_height * logical_width * 4
-                if len(buf_raw) == expected_size_argb:
-                    width, height = logical_width, logical_height
-                    buf_argb = buf_raw.reshape((height, width, 4))
-                else:
-                    # Calculate actual dimensions from buffer size
-                    # Assume width matches logical width (common case)
-                    actual_height = num_pixels // logical_width
-                    if actual_height * logical_width == num_pixels:
-                        width, height = logical_width, actual_height
-                        buf_argb = buf_raw.reshape((height, width, 4))
-                    else:
-                        raise ValueError(f"Cannot determine buffer dimensions: {len(buf_raw)} bytes, {num_pixels} pixels")
-                # Convert ARGB to RGB: ARGB format is [A, R, G, B], we want RGB
-                buf = buf_argb[:, :, 1:4]  # Skip alpha channel (index 0), keep RGB (indices 1-3)
-            except (AttributeError, ValueError):
-                try:
-                    # Final fallback: use buffer_rgba() if available
-                    if not hasattr(temp_fig.canvas, 'buffer_rgba'):
-                        raise AttributeError("buffer_rgba not available")
-                    buf_raw = np.frombuffer(temp_fig.canvas.buffer_rgba(), dtype=np.uint8)
-                    # RGBA = 4 bytes per pixel
-                    num_pixels = len(buf_raw) // 4
-                    expected_size_rgba = logical_height * logical_width * 4
-                    if len(buf_raw) == expected_size_rgba:
-                        width, height = logical_width, logical_height
-                        buf_rgba = buf_raw.reshape((height, width, 4))
-                    else:
-                        # Calculate actual dimensions from buffer size
-                        actual_height = num_pixels // logical_width
-                        if actual_height * logical_width == num_pixels:
-                            width, height = logical_width, actual_height
-                            buf_rgba = buf_raw.reshape((height, width, 4))
-                        else:
-                            raise ValueError(f"Cannot determine buffer dimensions: {len(buf_raw)} bytes")
-                    # Convert RGBA to RGB (remove alpha channel)
-                    buf = buf_rgba[:, :, 0:3]  # Keep RGB, skip alpha
-                except AttributeError:
-                    # If all methods fail, use a simple fallback
-                    print("  Warning: Could not extract map image buffer, using simple grid fallback")
-                    plt.close(temp_fig)
-                    self._draw_simple_gridlines(ax, lon_min, lon_max, lat_min, lat_max)
-                    return
-        
-        # Check if we successfully got a buffer
-        if buf is None:
-            print("  Warning: Could not extract map image buffer, using simple grid fallback")
-            plt.close(temp_fig)
-            self._draw_simple_gridlines(ax, lon_min, lon_max, lat_min, lat_max)
-            return
-        
-        plt.close(temp_fig)
-        
-        # Create meshgrid for displaying the map image on ground plane
-        # Use plot_surface with the image as facecolors
-        # Match the image dimensions
-        lon_grid = np.linspace(lon_min, lon_max, width)
-        lat_grid = np.linspace(lat_min, lat_max, height)
-        lon_mesh, lat_mesh = np.meshgrid(lon_grid, lat_grid)
-        alt_mesh = np.zeros_like(lon_mesh)
-        
-        # Normalize image colors to [0, 1] range
-        # Ensure dimensions match: buf is (height, width, 3)
-        img_normalized = buf.astype(float) / 255.0
-        
-        # Plot the map as a surface with the rendered image as colors
-        # facecolors must match meshgrid shape: (height, width, 3)
-        ax.plot_surface(lon_mesh, lat_mesh, alt_mesh, 
-                       facecolors=img_normalized, 
-                       alpha=0.8, 
-                       linewidth=0, 
-                       antialiased=False, 
-                       shade=False,
-                       zorder=0)
-        
-        # Draw gridlines
-        self._draw_3d_gridlines(ax, lon_min, lon_max, lat_min, lat_max)
-    
     def _draw_3d_gridlines(self, ax, lon_min, lon_max, lat_min, lat_max):
         """
         Draw gridlines on the ground plane in 3D space.
@@ -1032,413 +698,366 @@ class GridMapper:
                 ax.plot(lons_line, lats_line, np.zeros_like(lats_line),
                        color='#666666', alpha=0.5, linewidth=0.5, linestyle=':', zorder=1)
     
-    def _draw_simple_gridlines(self, ax, lon_min, lon_max, lat_min, lat_max):
+    def _calculate_particle_weights(self, lons, lats):
+        """Calculate particle density weights using Gaussian KDE."""
+        if not SCIPY_AVAILABLE:
+            return np.ones(len(lons))
+        
+        if len(lons) <= 1:
+            return np.ones(len(lons))
+        
+        try:
+            positions = np.vstack([lons, lats])
+            kernel = gaussian_kde(positions)
+            return kernel(positions)
+        except:
+            return np.ones(len(lons))
+    
+    def plot_3d_geographic_snapshots(self, snapshots, origin_lat, origin_lon, num_snapshots=5, 
+                                      output_dir="simulation_results", prefix="geographic_3d"):
         """
-        Fallback: Draw simple grid lines when cartopy is not available.
+        Creates 3D geographic visualizations showing altitude along with lat/lon over time.
         
         Args:
-            ax: 3D matplotlib axes
-            lon_min, lon_max: Longitude bounds
-            lat_min, lat_max: Latitude bounds
-        """
-        lon_grid = np.linspace(lon_min, lon_max, 20)
-        lat_grid = np.linspace(lat_min, lat_max, 20)
-        
-        # Draw grid lines at altitude 0
-        for lon in lon_grid:
-            ax.plot([lon, lon], [lat_min, lat_max], [0, 0], 
-                   'k-', alpha=0.1, linewidth=0.5)
-        for lat in lat_grid:
-            ax.plot([lon_min, lon_max], [lat, lat], [0, 0], 
-                   'k-', alpha=0.1, linewidth=0.5)
-
-    def _create_perspective_base_map(self, ax):
-        """
-        Create a full world map base layer on the ground plane (Z=0) using cartopy.
-        Adapted from Basemap boilerplate approach - draws complete world map features
-        directly in 3D space with proper scaling.
-        
-        Args:
-            ax: 3D matplotlib axes
+            snapshots: List of particle state snapshots from simulation
+            origin_lat: Original explosion latitude
+            origin_lon: Original explosion longitude
+            num_snapshots: Number of snapshots to create
+            output_dir: Directory to save output files
+            prefix: Prefix for output filenames
         """
         if not CARTOPY_AVAILABLE:
-            # Fallback: simple ocean background
-            ocean_corners = np.array([
-                [-180, -90],
-                [180, -90],
-                [180, 90],
-                [-180, 90]
-            ])
-            ocean_poly = PolyCollection([ocean_corners],
-                                       facecolors='#1a1a2e',
-                                       edgecolors='none',
-                                       alpha=0.9)
-            ax.add_collection3d(ocean_poly, zs=0, zdir='z')
+            print("Cartopy not available. Install with: pip install cartopy")
             return
         
-        # Create a temporary cartopy figure to extract drawing collections
-        # Similar to Basemap's approach: draw features and extract as collections
-        temp_fig = plt.figure(figsize=(16, 10), dpi=100, facecolor='#1a1a1a')
-        temp_ax = plt.axes(projection=ccrs.PlateCarree())
-        temp_ax.set_global()  # Full world map
-        temp_ax.set_facecolor('#1a1a1a')
-        
-        # Draw features to extract collections (similar to Basemap's drawcoastlines/drawcountries)
-        # We'll extract geometries and create collections manually
-        
-        # Get land polygons - full world, use lower resolution for performance
-        land_polys = []
-        try:
-            land_feature = cfeature.NaturalEarthFeature('physical', 'land', '110m')
-            geoms = land_feature.geometries()
-            
-            for geom in geoms:
-                try:
-                    if geom.geom_type == 'Polygon':
-                        coords = list(geom.exterior.coords)
-                        land_polys.append(coords)
-                    elif geom.geom_type == 'MultiPolygon':
-                        for poly in geom.geoms:
-                            coords = list(poly.exterior.coords)
-                            land_polys.append(coords)
-                except Exception:
-                    continue
-        except Exception as e:
-            print(f"  Warning: Could not load land features: {e}")
-        
-        # Create PolyCollection for land (on Z=0 plane) - similar to Basemap's landpolygons
-        if land_polys:
-            land_vertices = []
-            # Limit polygons for performance but keep full world coverage
-            for poly in land_polys[:200]:  # Increased limit for better coverage
-                if len(poly) > 2:
-                    vertices = np.array(poly)
-                    # Ensure valid coordinates
-                    vertices = vertices[(vertices[:, 0] >= -180) & (vertices[:, 0] <= 180) &
-                                        (vertices[:, 1] >= -90) & (vertices[:, 1] <= 90)]
-                    if len(vertices) > 2:
-                        land_vertices.append(vertices)
-            
-            if land_vertices:
-                land_collection = PolyCollection(land_vertices, 
-                                                facecolors='#2d2d2d', 
-                                                edgecolors='#4a4a4a',
-                                                linewidths=0.5,
-                                                alpha=0.8,
-                                                closed=False)
-                ax.add_collection3d(land_collection, zs=0, zdir='z')
-        
-        plt.close(temp_fig)
-        
-        # Draw coastlines - full world
-        coastline_lines = []
-        try:
-            coast_feature = cfeature.COASTLINE
-            geoms = coast_feature.geometries()
-            
-            for geom in geoms:
-                try:
-                    if geom.geom_type == 'LineString':
-                        coords = list(geom.coords)
-                        coastline_lines.append(coords)
-                    elif geom.geom_type == 'MultiLineString':
-                        for line in geom.geoms:
-                            coords = list(line.coords)
-                            coastline_lines.append(coords)
-                except Exception:
-                    continue
-        except Exception as e:
-            print(f"  Warning: Could not load coastline features: {e}")
-        
-        # Plot coastlines directly (full world coverage)
-        if coastline_lines:
-            for line in coastline_lines[:300]:  # Increased limit for better coverage
-                if len(line) > 1:
-                    vertices = np.array(line)
-                    # Ensure valid coordinates
-                    vertices = vertices[(vertices[:, 0] >= -180) & (vertices[:, 0] <= 180) &
-                                       (vertices[:, 1] >= -90) & (vertices[:, 1] <= 90)]
-                    if len(vertices) > 1:
-                        ax.plot(vertices[:, 0], vertices[:, 1], np.zeros(len(vertices)),
-                               color='#5a5a5a', linewidth=0.8, alpha=0.9, zorder=2)
-        
-        # Draw borders - full world
-        border_lines = []
-        try:
-            border_feature = cfeature.BORDERS
-            geoms = border_feature.geometries()
-            
-            for geom in geoms:
-                try:
-                    if geom.geom_type == 'LineString':
-                        coords = list(geom.coords)
-                        border_lines.append(coords)
-                    elif geom.geom_type == 'MultiLineString':
-                        for line in geom.geoms:
-                            coords = list(line.coords)
-                            border_lines.append(coords)
-                except Exception:
-                    continue
-        except Exception as e:
-            print(f"  Warning: Could not load border features: {e}")
-        
-        # Plot borders directly (full world coverage)
-        if border_lines:
-            for line in border_lines[:300]:  # Increased limit for better coverage
-                if len(line) > 1:
-                    vertices = np.array(line)
-                    # Ensure valid coordinates
-                    vertices = vertices[(vertices[:, 0] >= -180) & (vertices[:, 0] <= 180) &
-                                       (vertices[:, 1] >= -90) & (vertices[:, 1] <= 90)]
-                    if len(vertices) > 1:
-                        ax.plot(vertices[:, 0], vertices[:, 1], np.zeros(len(vertices)),
-                               color='#6a6a6a', linewidth=0.5, alpha=0.7, linestyle='-', zorder=2)
-        
-        # Draw ocean background as full world rectangle on Z=0
-        ocean_corners = np.array([
-            [-180, -90],
-            [180, -90],
-            [180, 90],
-            [-180, 90]
-        ])
-        ocean_poly = PolyCollection([ocean_corners],
-                                   facecolors='#1a1a2e',
-                                   edgecolors='none',
-                                   alpha=0.9)
-        ax.add_collection3d(ocean_poly, zs=0, zdir='z')
-    
-    def plot_3d_perspective_animation(self, snapshots, origin_lat, origin_lon,
-                                     time_intervals_hours=None,
-                                     output_dir="simulation_results",
-                                     prefix="3d_perspective",
-                                     fps=60,
-                                     format="gif"):
-        """
-        Create a modern perspective map visualization showing fallout particles falling
-        from high altitude to the Earth's surface. The map is viewed at a 35-degree
-        angle from vertical, showing both geographic spread and altitude.
-        
-        Args:
-            snapshots: List of particle snapshots from simulation
-            origin_lat: Explosion origin latitude
-            origin_lon: Explosion origin longitude
-            time_intervals_hours: List of time intervals (hours) for frames
-            output_dir: Output directory for frames
-            prefix: Filename prefix
-            fps: Frames per second (not used, kept for compatibility)
-            format: Animation format (not used, kept for compatibility)
-        
-        Returns:
-            None (static frames are generated)
-        """
         if not snapshots:
-            print("No snapshots available for 3D perspective visualization.")
-            return None
-        
-        print(f"\n{'='*60}")
-        print("Creating 3D Perspective Map Fallout Visualization")
-        print(f"{'='*60}")
-        
-        # Determine time intervals
-        if time_intervals_hours is None:
-            # Default: 2, 6, 12, 24 hours
-            time_intervals_hours = [2, 6, 12, 24]
-        
-        # Calculate map extent from all snapshots
-        print("  Calculating map extent from all snapshots...")
-        all_lons = []
-        all_lats = []
-        all_alts = []
-        
-        for snapshot in snapshots:
-            all_lons.extend(snapshot['lons'])
-            all_lats.extend(snapshot['lats'])
-            all_alts.extend(snapshot['alts'])
-        
-        if len(all_lons) == 0:
-            print("  No particle data found.")
-            return None
-        
-        lon_min = np.min(all_lons)
-        lon_max = np.max(all_lons)
-        lat_min = np.min(all_lats)
-        lat_max = np.max(all_lats)
-        alt_max = np.max(all_alts)
-        
-        # Add padding for better visualization
-        lon_range = lon_max - lon_min
-        lat_range = lat_max - lat_min
-        
-        lon_padding = max(lon_range * 0.15, 2.0)
-        lat_padding = max(lat_range * 0.15, 2.0)
-        
-        lon_min = max(-180, lon_min - lon_padding)
-        lon_max = min(180, lon_max + lon_padding)
-        lat_min = max(-90, lat_min - lat_padding)
-        lat_max = min(90, lat_max + lat_padding)
-        
-        print(f"  Map bounds: lon [{lon_min:.2f}, {lon_max:.2f}], "
-              f"lat [{lat_min:.2f}, {lat_max:.2f}], "
-              f"alt [0, {alt_max/1000:.1f} km]")
-        
-        # Create altitude colormap (blue=high altitude, red=low altitude)
-        from matplotlib.colors import Normalize
-        altitude_norm = Normalize(vmin=0, vmax=alt_max)
-        try:
-            altitude_cmap = plt.colormaps['viridis']  # Modern colormap: purple=low, yellow=high
-        except (AttributeError, KeyError):
-            altitude_cmap = plt.cm.get_cmap('viridis')  # Fallback
-        
-        timestamp = time.strftime("%Y%m%d_%H%M%S")
-        frame_files = []
-        
-        # Generate frames
-        print(f"  Generating {len(time_intervals_hours)} perspective map frames...")
-        
-        for frame_idx, target_hours in enumerate(time_intervals_hours):
-            target_seconds = target_hours * 3600.0
+            print("No snapshots available for 3D geographic visualization.")
+            return
             
-            # Find closest snapshot
-            best_snapshot = None
-            best_diff = float('inf')
+        # Suppress shapely warnings
+        import warnings
+        warnings.filterwarnings('ignore', category=RuntimeWarning, module='shapely')
+        
+        print(f"\n=== Creating {num_snapshots} 3D Geographic Snapshots ===")
+        
+        # 1. Select snapshots
+        total = len(snapshots)
+        indices = list(range(total)) if total <= num_snapshots else np.linspace(0, total-1, num_snapshots, dtype=int)
+        
+        # 2. Calculate global weight scale and altitude range (for consistent scaling across snapshots)
+        print("  Calculating global weight scale and altitude range...")
+        global_max_weight = 0
+        global_max_alt = 0  # Use global max altitude for consistent vertical scaling
+        
+        for idx in indices:
+            snap = snapshots[idx]
+            weights = self._calculate_particle_weights(snap['lons'], snap['lats'])
+            global_max_weight = max(global_max_weight, weights.max() if len(weights) > 0 else 0)
+            # Find max altitude across all snapshots for consistent vertical scale
+            valid_alts = snap['alts'][np.isfinite(snap['alts']) & (snap['alts'] >= 0)]
+            if len(valid_alts) > 0:
+                global_max_alt = max(global_max_alt, np.max(valid_alts))
+        
+        # Set maximum weight to 2.0 for colorbar scaling
+        global_max_weight = 2.0
+        
+        # Ensure we have a reasonable global max altitude
+        if global_max_alt == 0:
+            global_max_alt = 10000.0  # Fallback
+        
+        print(f"  Global max altitude: {global_max_alt:.0f}m (will be used for consistent vertical scaling)")
+        
+        # 3. Generate plots with dynamic extent per snapshot (like world map time-lapse)
+        for plot_num, idx in enumerate(indices):
+            snap = snapshots[idx]
+            lons, lats, alts = snap['lons'], snap['lats'], snap['alts']
+            active = snap['active']  # Boolean array: True = airborne, False = deposited
+            time_hours = snap['time'] / 3600
             
-            for snapshot in snapshots:
-                diff = abs(snapshot['time'] - target_seconds)
-                if diff < best_diff:
-                    best_diff = diff
-                    best_snapshot = snapshot
-            
-            if best_snapshot is None:
+            # Calculate extent per snapshot based on DEPOSITED particles only
+            # This prevents huge lateral scaling from following far-flung airborne particles
+            # Filter valid particles
+            valid_mask = np.isfinite(lons) & np.isfinite(lats) & np.isfinite(alts)
+            if np.sum(valid_mask) == 0:
+                print(f"  Warning: No valid particles in snapshot {idx}, skipping...")
                 continue
             
-            # Extract particle data
-            lats = best_snapshot['lats']
-            lons = best_snapshot['lons']
-            alts = best_snapshot['alts']
-            active = best_snapshot['active']
+            valid_lons = lons[valid_mask]
+            valid_lats = lats[valid_mask]
+            valid_alts = alts[valid_mask]
+            valid_active = active[valid_mask]
             
-            # Separate airborne and deposited particles
-            airborne_mask = active
-            deposited_mask = ~active
-            
-            # Create 3D figure with modern dark theme
-            fig = plt.figure(figsize=(18, 12), facecolor='#0a0a0a')
-            ax = fig.add_subplot(111, projection='3d')
-            
-            # Configure 3D axes - completely remove all grids, panes, ticks, and labels
-            ax.xaxis.pane.fill = False
-            ax.yaxis.pane.fill = False
-            ax.zaxis.pane.fill = False
-            ax.xaxis.pane.set_visible(False)
-            ax.yaxis.pane.set_visible(False)
-            ax.zaxis.pane.set_visible(False)
-            ax.grid(False)  # No grid lines
-            
-            # Remove all ticks and tick labels
-            ax.set_xticks([])
-            ax.set_yticks([])
-            ax.set_zticks([])
-            ax.tick_params(labelbottom=False, labelleft=False, labelright=False)
-            
-            # Create full world base map on ground plane (Z=0)
-            self._create_perspective_base_map(ax)
-            
-            # Plot deposited particles (on ground, Z=0)
+            # Calculate bounds from DEPOSITED particles only (to prevent huge lateral scaling)
+            deposited_mask = ~valid_active  # Deposited particles are inactive
             if np.sum(deposited_mask) > 0:
-                deposited_indices = np.where(deposited_mask)[0]
-                # More aggressive sampling for performance - limit to 500 particles max
-                max_deposited = 500
-                sample_rate = max(1, len(deposited_indices) // max_deposited)
-                sample_indices = deposited_indices[::sample_rate]
-                
-                ax.scatter(lons[sample_indices], lats[sample_indices], 
-                          np.zeros(len(sample_indices)),
-                          c='#ff4444', s=40, alpha=0.85, marker='x',
-                          linewidths=1.2,
-                          label=f'Deposited ({np.sum(deposited_mask)})',
-                          zorder=15)
+                deposited_lons = valid_lons[deposited_mask]
+                deposited_lats = valid_lats[deposited_mask]
+                lon_min_data, lon_max_data = np.min(deposited_lons), np.max(deposited_lons)
+                lat_min_data, lat_max_data = np.min(deposited_lats), np.max(deposited_lats)
+            else:
+                # If no deposited particles yet, use all particles (early in simulation)
+                lon_min_data, lon_max_data = np.min(valid_lons), np.max(valid_lons)
+                lat_min_data, lat_max_data = np.min(valid_lats), np.max(valid_lats)
             
-            # Plot airborne particles (above ground, Z=altitude)
-            if np.sum(airborne_mask) > 0:
-                airborne_indices = np.where(airborne_mask)[0]
-                # More aggressive sampling for performance - limit to 500 particles max
-                max_airborne = 500
-                sample_rate = max(1, len(airborne_indices) // max_airborne)
-                sample_indices = airborne_indices[::sample_rate]
-                
-                sampled_alts = alts[sample_indices]
-                sampled_lons = lons[sample_indices]
-                sampled_lats = lats[sample_indices]
-                
-                # Color by altitude (viridis: purple=low, yellow=high)
-                colors = altitude_cmap(altitude_norm(sampled_alts))
-                
-                # Size proportional to altitude (larger = higher)
-                sizes = 40 + 120 * (sampled_alts / max(alt_max, 1.0))
-                
-                ax.scatter(sampled_lons, sampled_lats, sampled_alts,
-                          c=colors, s=sizes, alpha=0.75, edgecolors='none',
-                          label=f'Airborne ({np.sum(airborne_mask)})',
-                          zorder=20)
+            # Always include origin in bounds
+            lon_min = min(lon_min_data, origin_lon)
+            lon_max = max(lon_max_data, origin_lon)
+            lat_min = min(lat_min_data, origin_lat)
+            lat_max = max(lat_max_data, origin_lat)
             
-            # Mark origin on ground
-            ax.scatter([origin_lon], [origin_lat], [0],
-                      c='#ffdd00', s=400, marker='*',
-                      edgecolors='#000000', linewidths=2.5,
-                      label='Origin', zorder=25)
+            # Add padding (20% or minimum 2 degrees, similar to world map)
+            lon_range = lon_max - lon_min
+            lat_range = lat_max - lat_min
+            lon_padding = max(lon_range * 0.2, 2.0)
+            lat_padding = max(lat_range * 0.2, 2.0)
             
-            # Set axis limits
+            lon_min -= lon_padding
+            lon_max += lon_padding
+            lat_min -= lat_padding
+            lat_max += lat_padding
+            
+            # Clamp to valid ranges
+            lat_min = max(-90, lat_min)
+            lat_max = min(90, lat_max)
+            lon_min = max(-180, lon_min)
+            lon_max = min(180, lon_max)
+            
+            # Use GLOBAL max altitude for consistent vertical scaling across all snapshots
+            # This ensures height differences remain visible even when particles settle
+            # Calculate actual max for this snapshot for display purposes
+            valid_alts_positive = valid_alts[valid_alts >= 0]
+            if len(valid_alts_positive) > 0:
+                actual_max_alt = np.max(valid_alts_positive)
+            else:
+                actual_max_alt = 0
+            
+            # Use global max altitude for consistent vertical scale (so height differences stay visible)
+            # This prevents later snapshots from appearing compressed vertically
+            alt_range_m = global_max_alt
+            alt_padding = max(global_max_alt * 0.1, 200)  # 10% padding
+            
+            # Use standard image dimensions (1920x1080) to match photo size, no scaling needed
+            # Remove ALL margins to maximize plot area - plot should fill entire image
+            fig = plt.figure(figsize=(19.2, 10.8), dpi=100, facecolor='white')  # 1920x1080 at 100 DPI
+            ax = fig.add_subplot(111, projection='3d')
+            # Force axes to fill entire figure - remove ALL margins and padding
+            ax.set_position([0, 0, 1, 1])  # [left, bottom, width, height] - full figure
+            # Remove all subplot spacing
+            plt.subplots_adjust(left=0, right=1, top=1, bottom=0, wspace=0, hspace=0)
+            # Also set tight layout to false to prevent any automatic spacing
+            fig.set_tight_layout(False)
+            
+            # Set view limits based on this snapshot's extent
             ax.set_xlim(lon_min, lon_max)
             ax.set_ylim(lat_min, lat_max)
-            ax.set_zlim(0, alt_max * 1.1)  # Show space above particles
+            ax.set_zlim(-50, actual_max_alt + alt_padding)
             
-            # Labels with modern styling
-            ax.set_xlabel('Longitude (°)', fontsize=12, color='#cccccc', labelpad=12)
-            ax.set_ylabel('Latitude (°)', fontsize=12, color='#cccccc', labelpad=12)
-            ax.set_zlabel('Altitude (m)', fontsize=12, color='#cccccc', labelpad=12)
+            # Fix aspect ratio with SIGNIFICANTLY increased vertical exaggeration
+            lon_range_deg = lon_max - lon_min
+            lat_range_deg = lat_max - lat_min
             
-            # Title
-            actual_time_hours = best_snapshot['time'] / 3600.0
-            title = f"Nuclear Fallout - Perspective Map View\n"
-            title += f"Time: {target_hours:.1f}h | Actual: {actual_time_hours:.1f}h | "
-            title += f"Airborne: {np.sum(airborne_mask)} | Deposited: {np.sum(deposited_mask)}"
-            ax.set_title(title, fontsize=15, fontweight='bold', color='#ffffff', pad=25)
+            # Convert lat/lon to approximate meters for scaling
+            lat_center = (lat_min + lat_max) / 2.0
+            lon_range_m = lon_range_deg * 111000.0 * np.cos(np.radians(lat_center))
+            lat_range_m = lat_range_deg * 111000.0
             
-            # Set viewing angle: 35 degrees elevation from horizontal plane
-            # Azimuth adjusted to show the map nicely
-            ax.view_init(elev=35, azim=-60)
+            # Apply vertical exaggeration to EXPAND Z-axis visual scaling (NOT changing actual particle altitudes)
+            # This only affects how tall the Z-axis appears relative to X/Y axes - particle data is unchanged
+            # Making Z-axis taller makes altitude differences more visible in the plot
+            vertical_exaggeration = 10.0
+            alt_range_exaggerated = alt_range_m * vertical_exaggeration
             
-            # Add colorbar for altitude
-            sm = plt.cm.ScalarMappable(cmap=altitude_cmap, norm=altitude_norm)
-            sm.set_array([])
-            cbar = fig.colorbar(sm, ax=ax, pad=0.12, shrink=0.65)
-            cbar.set_label('Altitude (m) - Airborne Particles', rotation=270, 
-                          labelpad=25, color='#cccccc', fontsize=11, fontweight='bold')
-            cbar.ax.tick_params(colors='#cccccc', labelsize=10)
+            # Calculate aspect ratios - normalize horizontal to 1.0, then set altitude proportionally
+            max_horizontal_range = max(lon_range_m, lat_range_m)
+            if max_horizontal_range > 0 and alt_range_exaggerated > 0:
+                # Normalize horizontal dimensions
+                aspect_x = lon_range_m / max_horizontal_range
+                aspect_y = lat_range_m / max_horizontal_range
+                # Set altitude as a fraction of horizontal range (with exaggeration)
+                # This EXPANDS the Z-axis view to make altitude differences more visible
+                # NOTE: Particle altitudes remain unchanged - only visual scaling is affected
+                aspect_z = alt_range_exaggerated / max_horizontal_range
+                
+                # Ensure minimum values to avoid singularity
+                aspect_x = max(aspect_x, 0.01)
+                aspect_y = max(aspect_y, 0.01)
+                aspect_z = max(aspect_z, 0.01)
+                
+                try:
+                    ax.set_box_aspect([aspect_x, aspect_y, aspect_z])
+                except Exception as e:
+                    print(f"  Warning: Could not set aspect ratio: {e}")
             
-            # Modern legend styling
-            ax.legend(loc='upper right', framealpha=0.95, facecolor='#1a1a1a', 
-                     edgecolor='#444444', fontsize=10, labelcolor='#ffffff',
-                     markerscale=1.2, frameon=True)
+            print(f"  Snapshot {plot_num+1}: extent lon[{lon_min:.2f}, {lon_max:.2f}], "
+                  f"lat[{lat_min:.2f}, {lat_max:.2f}], alt[0, {actual_max_alt:.0f}m actual, "
+                  f"{global_max_alt:.0f}m global] (exaggeration: {vertical_exaggeration}x)")
             
-            # Save frame - reduced DPI for faster rendering (100 is sufficient)
-            frame_filename = os.path.join(output_dir, 
-                                         f"{prefix}_{timestamp}_perspective_{frame_idx:04d}.png")
-            plt.savefig(frame_filename, dpi=100, facecolor='#0a0a0a', bbox_inches='tight', 
-                       edgecolor='none', pad_inches=0.1)
-            plt.close()
+            # Draw map wireframe
+            self._draw_3d_map_wireframe(ax, lon_min, lon_max, lat_min, lat_max)
             
-            frame_files.append(frame_filename)
+            # Separate airborne and deposited particles for distinct visualization
+            airborne_mask = active & np.isfinite(lons) & np.isfinite(lats) & np.isfinite(alts)
+            deposited_mask = ~active & np.isfinite(lons) & np.isfinite(lats) & np.isfinite(alts)
             
-            # Progress feedback
-            if (frame_idx + 1) % 1 == 0 or (frame_idx + 1) == len(time_intervals_hours):
-                print(f"    Generated {frame_idx + 1}/{len(time_intervals_hours)} frames...", end='\r')
+            scatter_airborne = None
+            scatter_deposited = None
+            
+            # Plot deposited particles first (on ground, larger, red/orange)
+            if np.sum(deposited_mask) > 0:
+                deposited_lons = lons[deposited_mask]
+                deposited_lats = lats[deposited_mask]
+                deposited_alts = alts[deposited_mask]
+                # Ensure deposited particles are slightly above ground for visibility
+                deposited_alts_vis = np.maximum(deposited_alts, 10.0)  # At least 10m above ground
+                
+                # Calculate weights for deposited particles
+                deposited_weights = self._calculate_particle_weights(deposited_lons, deposited_lats)
+                
+                scatter_deposited = ax.scatter(
+                    deposited_lons, deposited_lats, deposited_alts_vis,
+                    c=deposited_weights, cmap='Reds',  # Red colormap for deposited
+                    alpha=0.9, s=80,  # Larger size for deposited particles
+                    vmin=0, vmax=global_max_weight,
+                    edgecolors='darkred', linewidths=0.8,  # Dark red edges for contrast
+                    zorder=50,  # Higher zorder to render on top
+                    label=f'Deposited ({np.sum(deposited_mask)})'
+                )
+            
+            # Plot airborne particles (smaller, blue/cyan, colored by density)
+            if np.sum(airborne_mask) > 0:
+                airborne_lons = lons[airborne_mask]
+                airborne_lats = lats[airborne_mask]
+                airborne_alts = alts[airborne_mask]
+                
+                # Calculate weights for airborne particles
+                airborne_weights = self._calculate_particle_weights(airborne_lons, airborne_lats)
+                
+                scatter_airborne = ax.scatter(
+                    airborne_lons, airborne_lats, airborne_alts,
+                    c=airborne_weights, cmap='YlOrRd',  # Yellow-Orange-Red for density
+                    alpha=0.7, s=60,  # Medium size for airborne particles
+                    vmin=0, vmax=global_max_weight,
+                    edgecolors='white', linewidths=0.5,  # White edges for visibility
+                    zorder=10,  # Lower zorder than deposited
+                    label=f'Airborne ({np.sum(airborne_mask)})'
+                )
+            
+            # Configure appearance - minimize label padding to maximize plot area
+            # Verify axis mapping: X = longitude, Y = latitude, Z = altitude
+            ax.set_xlabel('Longitude', fontsize=9, labelpad=2)
+            ax.set_ylabel('Latitude', fontsize=9, labelpad=2)
+            ax.set_zlabel('Altitude (m)', fontsize=9, labelpad=2)
+            
+            # Set better altitude tick marks based on GLOBAL altitude range (for consistency)
+            if global_max_alt > 0:
+                # Create reasonable tick intervals based on global altitude range
+                if global_max_alt <= 5000:
+                    alt_tick_interval = 1000  # 1km intervals
+                elif global_max_alt <= 20000:
+                    alt_tick_interval = 5000  # 5km intervals
+                else:
+                    alt_tick_interval = 10000  # 10km intervals
+                
+            # Generate ticks from 0 to global max altitude (consistent across snapshots)
+            alt_ticks = np.arange(0, global_max_alt + alt_padding + alt_tick_interval, alt_tick_interval)
+            ax.set_zticks(alt_ticks)
+            # Remove title to maximize plot area and avoid overlap
+            # ax.set_title(f'3D Geographic Distribution at t={time_hours:.2f} hours\n'
+            #             f'Airborne: {snap["airborne_count"]}, Deposited: {len(lats) - snap["airborne_count"]}',
+            #             fontsize=14, fontweight='bold', pad=20)
+            
+            # Viewing angle: perpendicular to longitude axis (looking along latitude lines)
+            # elev: elevation angle (higher = more overhead view), azim: azimuth angle
+            # X-axis = longitude, Y-axis = latitude, Z-axis = altitude
+            # To show latitude into/out of screen, we want latitude (Y-axis) going into screen
+            # azim=90 rotates so Y (latitude) is horizontal, X (longitude) goes into/out of screen
+            # This shows latitude vs altitude profile (longitude into screen)
+            # Slightly higher elevation (12-15 degrees) for better overview while still seeing height
+            ax.view_init(elev=12, azim=270)
+            
+            # Camera distance control: ax.dist controls how close/far the camera is from the plot
+            # Smaller values = closer camera (more zoomed in)
+            # Larger values = farther camera (more zoomed out)
+            # Current setting: dist=8 (moderately close for detailed view)
+            # You can adjust: dist=6 (very close), dist=10 (medium), dist=12 (farther), dist=15 (very far)
+            ax.dist = 4
+            
+            # White background styling
+            ax.set_facecolor('white')
+            for axis in [ax.xaxis, ax.yaxis, ax.zaxis]:
+                axis.pane.set_facecolor('white')
+                # Remove grid completely
+                axis._axinfo["grid"]['color'] = "none"
+                axis._axinfo["grid"]['linewidth'] = 0
+            
+            # Disable grid display
+            ax.grid(False)
+            
+            # Add legend - smaller and positioned to not overlap data
+            ax.legend(loc='upper left', fontsize=8, framealpha=0.9, markerscale=0.7)
+            
+            # Save to output directory - use full figure size, NO padding or margins
+            os.makedirs(output_dir, exist_ok=True)
+            filename = os.path.join(output_dir, f"{prefix}_map_t{plot_num+1}_of_{num_snapshots}.png")
+            # Save with no padding, no bbox adjustment - use exact figure size
+            plt.savefig(filename, dpi=100, bbox_inches=None, pad_inches=0, facecolor='white', 
+                       edgecolor='none', transparent=False)
+            print(f"  Saved: {filename} (t={time_hours:.2f}h, max_alt={actual_max_alt:.0f}m)")
+            plt.close(fig)
         
-        print()  # New line after progress
+        print(f"3D geographic snapshots complete!\n")
+
+    def _draw_3d_map_wireframe(self, ax, lon_min, lon_max, lat_min, lat_max):
+        """Helper to draw clipped map wireframes in 3D."""
+        if not CARTOPY_AVAILABLE:
+            return
         
-        if not frame_files:
-            print("  No frames generated.")
-            return None
+        # Use High-Resolution (10m) geometries for crisp detail
+        coastlines = list(cfeature.NaturalEarthFeature(
+            category='physical', name='coastline', scale='10m').geometries())
+            
+        borders = list(cfeature.NaturalEarthFeature(
+            category='cultural', name='admin_0_boundary_lines_land', scale='10m').geometries())
+            
+        all_geoms = coastlines + borders
         
-        print(f"  Generated {len(frame_files)} static perspective map frames.")
-        return None
+        # Z-level for map lines
+        map_z = -5
+        
+        for geom in all_geoms:
+            try:
+                if geom.geom_type in ['LineString', 'MultiLineString']:
+                    # Use consistent styling for all map lines
+                    color = 'black'
+                    lw = 1.0  # Consistent linewidth for all features
+                    style = '-'
+                    
+                    if geom.geom_type == 'LineString':
+                        parts = [geom]
+                    else:
+                        parts = geom.geoms
+                        
+                    for part in parts:
+                        coords = np.array(part.coords)
+                        # Check intersection with view bounds
+                        if (coords[:, 0].max() > lon_min and coords[:, 0].min() < lon_max and
+                            coords[:, 1].max() > lat_min and coords[:, 1].min() < lat_max):
+                            
+                            # Clip to bounds manually by inserting NaNs for points outside
+                            mask = (coords[:, 0] >= lon_min) & (coords[:, 0] <= lon_max) & \
+                                   (coords[:, 1] >= lat_min) & (coords[:, 1] <= lat_max)
+                            
+                            if np.any(mask):
+                                # Create clipped coordinates
+                                clipped_x = coords[:, 0].copy()
+                                clipped_y = coords[:, 1].copy()
+                                clipped_x[~mask] = np.nan
+                                clipped_y[~mask] = np.nan
+                                
+                                # Map coordinates: clipped_x = longitude (X-axis), clipped_y = latitude (Y-axis)
+                                # This correctly maps longitude to X and latitude to Y
+                                ax.plot(clipped_x, clipped_y, map_z,
+                                       color=color, linewidth=lw, linestyle=style, 
+                                       alpha=0.9, zorder=2)
+            except:
+                continue
