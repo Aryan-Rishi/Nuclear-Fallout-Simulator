@@ -51,16 +51,23 @@ LEVELS = [
 VARIABLES = ["var_UGRD=on", "var_VGRD=on", "var_TMP=on", "var_HGT=on"]
 
 
-def download_gfs():
+def download_gfs(target_date=None):
+    # Determine date to download
+    if target_date is None:
+        yesterday = datetime.datetime.now() - datetime.timedelta(days=1)
+        date_str = yesterday.strftime("%Y%m%d")
+    else:
+        date_str = target_date
+
     os.makedirs(OUT_DIR, exist_ok=True)
-    print(f"--- downloading full atmospheric profile for {DATE} (cycle {CYCLE}) ---")
+    print(f"--- downloading full atmospheric profile for {date_str} (cycle {CYCLE}) ---")
     print(f"targeting: surface (1000 mb) to stratopause (1 mb)")
     print(f"region: lat {LAT_BOTTOM}-{LAT_TOP}, lon {LON_LEFT}-{LON_RIGHT}")
 
     # download 24 hours of forecast data
     for fhour in range(0, 25, 1):
         fhour_str = f"{fhour:03d}"
-        filename = f"{OUT_DIR}/gfs_{DATE}_{CYCLE}_{fhour_str}.grib2"
+        filename = f"{OUT_DIR}/gfs_{date_str}_{CYCLE}_{fhour_str}.grib2"
 
         if os.path.exists(filename):
             print(f"hour +{fhour_str}: exists, skipping.")
@@ -75,7 +82,7 @@ def download_gfs():
             f"rightlon={LON_RIGHT}",
             f"toplat={LAT_TOP}",
             f"bottomlat={LAT_BOTTOM}",
-            f"dir=%2Fgfs.{DATE}%2F{CYCLE}%2Fatmos",
+            f"dir=%2Fgfs.{date_str}%2F{CYCLE}%2Fatmos",
         ]
 
         full_url = f"{base_url}?{'&'.join(LEVELS)}&{'&'.join(VARIABLES)}&{'&'.join(query_params)}"

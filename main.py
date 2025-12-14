@@ -3,38 +3,7 @@ import time
 import glob
 from src.simulation import FalloutSimulation
 from src.grid import GridMapper
-
-
-def ensure_wind_data(data_dir="gfs_data", min_files=24):
-    """
-    check if gfs wind data exists, download if not.
-    """
-    grib_files = glob.glob(os.path.join(data_dir, "*.grib2"))
-
-    if len(grib_files) >= min_files:
-        print(f"found {len(grib_files)} gfs data files in {data_dir}/")
-        return True
-
-    print(f"insufficient gfs data ({len(grib_files)} files found, need {min_files})")
-    print(f"downloading wind data from noaa gfs...")
-
-    try:
-        from src.wind_downloader import download_gfs
-
-        download_gfs()
-
-        # verify download succeeded
-        grib_files = glob.glob(os.path.join(data_dir, "*.grib2"))
-        if len(grib_files) >= min_files:
-            print(f"download complete! {len(grib_files)} files available.")
-            return True
-        else:
-            print(f"download incomplete. only {len(grib_files)} files available.")
-            return False
-
-    except Exception as e:
-        print(f"failed to download gfs data: {e}")
-        return False
+from datetime import datetime, timedelta
 
 
 def main():
@@ -43,11 +12,25 @@ def main():
     ORIGIN_LAT = 51.5074  # London
     ORIGIN_LON = -0.1278
     
-    # GFS Data Date Selection
-    # Set to None to use all available GFS files, or specify a date in YYYYMMDD format
-    # Example: "20251125" for November 25, 2025
-    # This allows comparing simulations under different wind conditions
-    GFS_DATE = "20251125"  # Options: None (all dates), or "YYYYMMDD" (e.g., "20251125", "20251201")
+    # GFS Data Date Selection - Automatically use yesterday's data
+    yesterday = datetime.now() - timedelta(days=1)
+    GFS_DATE = yesterday.strftime("%Y%m%d")
+    
+    # Check if we have the data
+    gfs_data_dir = "gfs_data"
+    gfs_pattern = os.path.join(gfs_data_dir, f"gfs_{GFS_DATE}_*.grib2")
+    gfs_files = glob.glob(gfs_pattern)
+    
+    if len(gfs_files) < 24:
+        print(f"Insufficient GFS data for {GFS_DATE} ({len(gfs_files)} files found). Downloading...")
+        try:
+            from src.wind_downloader import download_gfs
+            download_gfs(GFS_DATE)
+        except Exception as e:
+            print(f"Failed to download wind data: {e}")
+            # Continue anyway, simulation will likely fail or use partial data
+    else:
+        print(f"Found {len(gfs_files)} GFS files for {GFS_DATE}.")
     
     # Weather Settings
     # Rain Modes: "none", "constant", "5mm", "10mm", "20mm", "30mm", "50mm"
@@ -56,10 +39,10 @@ def main():
     RAIN_INTENSITY_MMPH = 0  # mm/hr (used only for "constant" mode)
     
     # Wind Settings
-    WIND_SPEED = 10.0  # m/s at surface (used if synthetic mode)
-    WIND_DIRECTION = 270.0  # degrees (0=N, 90=E, 180=S, 270=W) (used if synthetic mode)
-    WIND_MODE = "realtime"  # Options: "synthetic", "realtime", "constant", "none"
-    USE_REAL_WIND = True  # Set to True to use GFS wind data (requires gfs_data directory)
+    # All wind is now "realtime" from GFS
+    WIND_SPEED = 10.0  # Unused in realtime mode but kept for compatibility
+    WIND_DIRECTION = 270.0  # Unused in realtime mode but kept for compatibility
+    WIND_MODE = "realtime"
 
     print(f"\n{'='*60}")
     print(f"NUCLEAR FALLOUT SIMULATION")
@@ -72,14 +55,17 @@ def main():
         print(f"GFS Data Date: All available dates")
     
     # Calculate expected cloud dimensions (matching actual implementation)
-    # Based on Tsar Bomba observations: Height ~64 km, Top width ~100 km, Base width ~40 km
+    # Based on Glasstone & Dolan (1977) "The Effects of Nuclear Weapons"
+    # Formula: h = 12.5 * Y^0.4 km (Y in megatons)
+    # Source: Glasstone, S., & Dolan, P. J. (1977). The Effects of Nuclear Weapons (3rd ed.).
+    # Note: This formula works well for megaton yields but underestimates kiloton yields.
     yield_mt = YIELD_KT / 1000.0
     
-    # Height scaling: Calibrated to Tsar Bomba (64 km for 50 Mt)
-    h_cap = 12700 * (yield_mt**0.4)  # Cap/top height in meters
+    # Height scaling: Glasstone & Dolan formula
+    h_cap = 12500 * (yield_mt**0.4)  # Cap/top height in meters
     h_stem = h_cap * 0.3               # Stem height (bottom of cap) - ~30% of total
     
-    # Width scaling: Calibrated to Tsar Bomba observations
+    # Width scaling: Based on empirical observations
     width_top = 7870 * (yield_mt**0.65)  # Top width in meters
     width_base = 3150 * (yield_mt**0.65)  # Base width in meters
     
@@ -111,8 +97,8 @@ def main():
         rain_intensity_mmph=RAIN_INTENSITY_MMPH,
         wind_speed=WIND_SPEED,
         wind_direction=WIND_DIRECTION,
-        wind_mode=WIND_MODE if not USE_REAL_WIND else "realtime",
-        use_real_wind=USE_REAL_WIND,
+        wind_mode="realtime",
+        use_real_wind=True,
         use_real_rain=False,  # No longer used - API removed
         gfs_date=GFS_DATE  # Optional date filter for GFS data
     )
