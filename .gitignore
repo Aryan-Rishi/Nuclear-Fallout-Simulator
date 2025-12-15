@@ -203,8 +203,12 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# Simulation Results
+# Simulation Results & Data
 simulation_results/
-gfs_data/*.grib2
+hysplit_data/
+hysplit_output/
+gfs_data/
 *.grib2
 *.idx
+*.arl
+*.bin
