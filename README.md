@@ -1,4 +1,22 @@
-# Nuclear Fallout Simulator
+# Nuclear Fallout Dispersion Simulator
+
+Tracking where radioactive fallout lands, from first-principles physics and real weather data. Numerical modelling coursework at UCL by a three-person team, October–December 2025.
+
+[Project page](https://www.aryanrishi.com/projects/fallout) · [Modelling report (PDF)](https://www.aryanrishi.com/reports/fallout-simulator.pdf)
+
+<p align="center">
+  <img src="media/deposition_24h.webp" alt="Map of Europe showing deposited fallout particles 24 hours after a simulated detonation over London, coloured by deposition time" width="800">
+  <br>
+  <em>Deposited fallout 24 hours after a simulated high-yield detonation over London, using real wind data for 25 November 2025.</em>
+</p>
+
+| **10,000** | **1.9%** | **45 km** |
+|:---:|:---:|:---:|
+| particle clusters tracked over 1,440 time steps through real NOAA GFS wind fields | run-to-run variation in deposited fraction across 20 seeded Monte Carlo runs | centroid-track error (RMSE) over 12 hours, benchmarked against NOAA's HYSPLIT model |
+
+These figures are from the report's runs. `main.py` as committed uses 2,000 particles and the previous day's forecast.
+
+## Overview
 
 A Lagrangian particle dispersion model for simulating the transport and deposition of nuclear fallout.
 
@@ -7,6 +25,57 @@ This repository contains:
 - A local particle-based simulator (advection, turbulence, and wet deposition/scavenging).
 - An optional comparison workflow against NOAA HYSPLIT (trajectory mode).
 - Quantitative metrics and an ensemble runner to estimate stochastic uncertainty.
+
+## Animation
+
+<p align="center">
+  <img src="media/fallout_spread.gif" alt="Simulated fallout deposition building up over the first 24 hours after the detonation" width="720">
+  <br>
+  <em>The first 24 hours: deposited particles building up as the fallout drifts east across Europe.</em>
+</p>
+
+| | |
+|:---:|:---:|
+| <img src="media/deposition_02h.webp" alt="Fallout deposition after 2 hours" width="400"><br>2 hours | <img src="media/deposition_06h.webp" alt="Fallout deposition after 6 hours" width="400"><br>6 hours |
+| <img src="media/deposition_12h.webp" alt="Fallout deposition after 12 hours" width="400"><br>12 hours | <img src="media/deposition_24h.webp" alt="Fallout deposition after 24 hours" width="400"><br>24 hours |
+
+## How it works
+
+Each particle cluster is advanced with equations of motion that include:
+
+- **Wind advection** from NOAA GFS forecast data (25 forecast hours, 22 pressure levels, 0.25° global grid, read from GRIB files with PyGrib or cfgrib and interpolated across space and time), plus turbulent diffusion
+- **Drag** using Stokes' law with the Cunningham slip correction for very small particles, and **gravitational settling**
+- **Buoyancy** and **Coriolis deflection**
+- **Radioactive decay**
+- **Wet deposition:** rain scavenging particles out of the air, scaled with rainfall rate
+
+A run covers 24 hours in 60 s steps. Particles count as deposited when they reach the ground or are washed out by rain. The initial cloud is sized from the weapon yield, with a log-normal particle-size distribution.
+
+<details>
+<summary>Flowchart of the simulation loop</summary>
+
+<p align="center">
+  <img src="media/model_flowchart.webp" alt="Flowchart of the simulation loop: initialise, then advect, settle, decay and deposit at every step" width="420">
+</p>
+
+</details>
+
+## Results
+
+- **Weather decides who is affected.** With wind data from 25 November 2025 the plume reached France and Italy and spread across central and eastern Europe. On 13 December 2025 it went north, towards Scandinavia.
+- **Rain pulls fallout down early.** Heavier rainfall sharply increased scavenging, concentrating deposition closer to the source.
+- **Benchmarked against HYSPLIT**, NOAA's standard dispersion model, over 12 hours: the centroid-track RMSE was 45 km and the maximum centroid error 71 km. The model's plume came out about 56% wider than HYSPLIT's, and HYSPLIT's centroid fell outside the model's 95% confidence interval, which points to turbulence tuning and the different wind datasets (GFS vs GDAS) as the next things to fix.
+- **Internally consistent.** Across 20 seeded Monte Carlo runs the centroid's 95% confidence interval was about 30 km wide, and the deposited fraction varied by only 1.9%.
+
+| | |
+|:---:|:---:|
+| <img src="media/deposition_rain_50mm.webp" alt="Fallout deposition with heavy rain" width="400"><br>Heavy rain (50 mm/h): fallout deposited far closer to the source | <img src="media/spread_3d.webp" alt="3D view of deposited and airborne particles" width="400"><br>3D view: deposited (red) and airborne (blue) particles |
+
+<p align="center">
+  <img src="media/hysplit_comparison.webp" alt="Comparison with HYSPLIT trajectories over the same period" width="720">
+  <br>
+  <em>Comparison with HYSPLIT trajectories over the same period.</em>
+</p>
 
 ## Repository structure
 
@@ -22,6 +91,9 @@ Generated data and plots (meteorological caches, HYSPLIT outputs, ensemble outpu
 - A scientific Python environment (NumPy, Matplotlib).
 
 ### Conda environment (recommended)
+
+<details>
+<summary>Conda commands for the base simulator and for the HYSPLIT comparison</summary>
 
 Two environments are recommended:
 
@@ -63,6 +135,8 @@ Notes:
 ```bash
 conda env export -n fallout-compare > environment.yml
 ```
+
+</details>
 
 ### Optional: HYSPLIT
 
@@ -123,6 +197,10 @@ The following directories are created/used at runtime and are ignored by git:
 - `hysplit_data/` ARL/GDAS files for HYSPLIT.
 - `hysplit_output/` HYSPLIT run outputs.
 - `ensemble_output/` Ensemble per-run CSV/JSON summaries.
+
+## Team
+
+Harrish Ayyanar, Ethan Hocquellet, Aryan Rishi
 
 ## License
 
